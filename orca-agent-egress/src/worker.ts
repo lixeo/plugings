@@ -131,7 +131,10 @@ export function activateWith(orca: OrcaWorkerApi, dependencies: Partial<Dependen
       health: (saved?.policy.exits ?? []).map((exit) => ({ id: exit.id, check: health(exit, samples.get(exit.url)) })),
       agents: installed,
       bots: roster,
-      native: { launcher: bridge?.launcher ?? null, providersSeen: [...providersSeen], error: bridgeError },
+      native: {
+        launcher: bridge?.launcher ?? null, windows: process.platform === 'win32',
+        providersSeen: [...providersSeen], error: bridgeError
+      },
       error: configError
     }
   }

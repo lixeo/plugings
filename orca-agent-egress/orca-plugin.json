@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "at-egress",
   "name": "代理出口",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "为 Orca 终端、原生 Chat 和 Bots 设置网络出口，并在启动前验证代理。",
   "engines": {
     "orca": ">=1.4.284"

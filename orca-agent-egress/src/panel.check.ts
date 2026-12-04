@@ -19,7 +19,7 @@ export const sampleSnapshot: Snapshot = {
   ],
   agents: [{ id: 'codex', name: 'Codex' }, { id: 'dsh', name: 'DeepSeek Harness' }],
   bots: [{ id: 'bot-example', name: '示例 Bot', agent: 'codex' }],
-  native: { launcher: '/example/orca-agent-egress/launcher.mjs', providersSeen: [], error: null },
+  native: { launcher: '/example/orca-agent-egress/launcher.mjs', windows: false, providersSeen: [], error: null },
   error: null
 }
 

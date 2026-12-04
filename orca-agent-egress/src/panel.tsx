@@ -213,8 +213,11 @@ function NativeSetup({ live, disabled }: { live: Snapshot; disabled: boolean }) 
   const agent = (read(setupAgent) ?? live.agents[0]?.id ?? '').trim().toLowerCase()
   const node = read(setupNode).trim()
   const program = read(setupProgram).trim()
-  const command = AGENT_ID.test(agent) && node && program
-    ? '"' + node + '" "' + live.native.launcher + '" --agent ' + agent + ' -- ' + program
+  const canUseNode = /^[\p{L}\p{N}_.:/\\ -]+$/u.test(node) && !node.startsWith('-') &&
+    (!live.native.windows || !/\s/.test(node))
+  const nodeArgument = /\s/.test(node) ? '"' + node + '"' : node
+  const command = AGENT_ID.test(agent) && canUseNode && program
+    ? nodeArgument + ' "' + live.native.launcher + '" --agent ' + agent + ' -- ' + program
     : ''
   return <Collapsible title="接入原生启动器" defaultOpen={!live.native.providersSeen.length}>
     <Stack gap="sm">
@@ -222,7 +225,10 @@ function NativeSetup({ live, disabled }: { live: Snapshot; disabled: boolean }) 
       <Input label="接入 Agent ID" value={agent} disabled={disabled} maxLength={64}
         onChange={(value) => set(setupAgent, value)} />
       <Input label="Node.js 程序" value={read(setupNode)} disabled={disabled}
-        onChange={(value) => set(setupNode, value)} />
+        invalid={!!node && !canUseNode} onChange={(value) => set(setupNode, value)} />
+      {live.native.windows && !!node && !canUseNode && <Text size="sm" tone="warning">
+        Windows 下请使用 PATH 中的 node.exe，或填入不含空格的 Node.js 路径。
+      </Text>}
       <Input label="原 Agent 命令" value={read(setupProgram)} disabled={disabled}
         placeholder="可执行文件路径和已有参数" onChange={(value) => set(setupProgram, value)} />
       {command && <Input label="接入命令" value={command} />}

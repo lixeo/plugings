@@ -73,3 +73,21 @@ test('saves independent native Chat and Bot rules using the Orca roster IDs', as
     await view.unmount()
   }
 })
+
+test('generates a Command usable in both native Chat and a PowerShell terminal', async () => {
+  const windows = { ...sampleSnapshot.native, windows: true, launcher: 'C:\\Orca Profile\\launcher.mjs' }
+  const view = await mount(panel, { host: mockHost({
+    requests: { 'egress.read': { ...sampleSnapshot, native: windows } }
+  }) })
+  try {
+    await view.select({ label: '代理出口配置' }, 'chat')
+    await view.type({ label: '原 Agent 命令' }, '"C:\\Agent Programs\\codex.exe"')
+    assert.equal(view.valueOf({ label: '接入命令' }),
+      'node "C:\\Orca Profile\\launcher.mjs" --agent codex -- "C:\\Agent Programs\\codex.exe"')
+    await view.type({ label: 'Node.js 程序' }, 'C:\\Program Files\\nodejs\\node.exe', { replace: true })
+    assert.ok(view.find({ text: 'Windows 下请使用 PATH 中的 node.exe，或填入不含空格的 Node.js 路径。' }))
+    assert.deepEqual(view.errors, [])
+  } finally {
+    await view.unmount()
+  }
+})

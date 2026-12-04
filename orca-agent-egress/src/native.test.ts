@@ -5,7 +5,7 @@ import { isAbsolute, join, relative } from 'node:path'
 import { promisify } from 'node:util'
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
 import { startNativeBridge } from './native-bridge'
-import { launchOverlay, selectedBot } from './native-launcher.mjs'
+import { codexTerminalArgs, launchOverlay, selectedBot } from './native-launcher.mjs'
 import { samplePolicy } from './panel.check.ts'
 import { activateWith } from './worker'
 
@@ -101,4 +101,16 @@ test('reads only the local Bot which Orca marks as the calling chat', () => {
   assert.equal(selectedBot(roster([{ id: 'bot-one', self: true }, { id: 'bot-two' }])), 'bot-one')
   assert.throws(() => selectedBot({ ok: false }), /确认 Bot 身份/)
   assert.throws(() => selectedBot(roster([{ id: 'bot-one', self: true }, { id: 'bot-two', self: true }])), /识别的 Bot/)
+})
+
+test('preserves Codex terminal isolation through the configured Node command', async () => {
+  const help = async () => 'Options:\n    --no-daemon'
+  assert.deepEqual(await codexTerminalArgs('codex.exe', ['hello'], {}, help), ['--no-daemon', 'hello'])
+  assert.deepEqual(await codexTerminalArgs('node.exe', ['/cli/codex.js', 'hello'], {}, help),
+    ['/cli/codex.js', '--no-daemon', 'hello'])
+  assert.deepEqual(await codexTerminalArgs('codex', ['hello'], {}, async () => 'old binary'), ['hello'])
+  for (const args of [['--remote=ws://localhost:6543'], ['agents'], ['--no-daemon'], ['app-server']]) {
+    assert.deepEqual(await codexTerminalArgs('codex', args, {}, help), args)
+  }
+  assert.deepEqual(await codexTerminalArgs('codex', ['hello'], { ORCA_CODEX_ISOLATE: '0' }, help), ['hello'])
 })

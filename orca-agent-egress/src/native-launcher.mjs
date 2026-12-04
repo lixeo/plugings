@@ -2,7 +2,7 @@ import { execFile, spawn } from 'node:child_process'
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import http from 'node:http'
-import { isAbsolute, join } from 'node:path'
+import { basename, isAbsolute, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 
@@ -114,6 +114,24 @@ function processEnvironment(overlay) {
   return { ...inherited, ...overlay }
 }
 
+async function readHelp(executable, args, env) {
+  const { stdout } = await exec(executable, args, { env, timeout: 5_000, maxBuffer: 400_000, windowsHide: true })
+  return stdout
+}
+
+export async function codexTerminalArgs(executable, args, env, help = readHelp) {
+  // Orca adds this when it sees Codex directly. The configured Node command hides that executable.
+  const entry = /^node(?:\.exe)?$/i.test(basename(executable)) && /^codex\.js$/i.test(basename(args[0] ?? ''))
+    ? [args[0]] : []
+  const direct = /^codex(?:\.exe)?$/i.test(basename(executable))
+  if ((!direct && !entry.length) || env.ORCA_CODEX_ISOLATE === '0' ||
+      args.some((arg) => ['agents', 'queue', '--remote', '--no-daemon', 'app-server'].includes(arg) ||
+        arg.startsWith('--remote='))) return args
+
+  const output = await help(executable, [...entry, '--help'], env).catch(() => '')
+  return output.includes('--no-daemon') ? [...entry, '--no-daemon', ...args.slice(entry.length)] : args
+}
+
 async function main(args) {
   const [option, agent, separator, executable, ...forwarded] = args
   if (option !== '--agent' || !/^[a-z][a-z0-9._-]{0,63}$/.test(agent ?? '') ||
@@ -121,15 +139,18 @@ async function main(args) {
     throw new Error('usage: node launcher.mjs --agent <agent-id> -- <agent-program> [args]')
   }
   let env = process.env
+  let agentArgs = forwarded
   if (process.env.ORCA_STRUCTURED_SESSION) {
     const profile = process.env.ORCA_USER_DATA_PATH
     if (!profile || !isAbsolute(profile) || !process.env.ORCA_AGENT_SESSION_ID) {
       throw new Error('Orca 原生会话身份或配置目录不可用')
     }
     env = processEnvironment(await launchOverlay(profile, agent))
+  } else if (agent === 'codex') {
+    agentArgs = await codexTerminalArgs(executable, forwarded, env)
   }
 
-  const child = spawn(executable, forwarded, { stdio: 'inherit', env, windowsHide: true })
+  const child = spawn(executable, agentArgs, { stdio: 'inherit', env, windowsHide: true })
   const interrupt = () => child.kill('SIGINT')
   const terminate = () => child.kill('SIGTERM')
   process.on('SIGINT', interrupt)

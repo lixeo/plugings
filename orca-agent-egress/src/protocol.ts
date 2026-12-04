@@ -20,7 +20,7 @@ export type Policy = { exits: Exit[]; defaultRule: Assignment; rules: AgentRule[
 export type SavedPolicy = { revision: number; policy: Policy }
 export type Agent = { id: string; name: string }
 export type Bot = Agent & { agent: string }
-export type NativeState = { launcher: string | null; providersSeen: string[]; error: string | null }
+export type NativeState = { launcher: string | null; windows: boolean; providersSeen: string[]; error: string | null }
 export type NativeTarget = { agent: string; botId?: string | null }
 export type NativeDecision =
   | { kind: 'identify-bot' }
