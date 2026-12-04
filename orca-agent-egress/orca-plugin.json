@@ -1,0 +1,51 @@
+{
+  "manifestVersion": 2,
+  "id": "at-egress",
+  "name": "代理出口",
+  "version": "0.4.0",
+  "description": "为 Orca 终端、原生 Chat 和 Bots 设置网络出口，并在启动前验证代理。",
+  "engines": {
+    "orca": ">=1.4.284"
+  },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.ts",
+  "contributes": {
+    "commands": [
+      {
+        "id": "check",
+        "title": "检查网络出口"
+      }
+    ],
+    "panels": [
+      {
+        "id": "proxy-routes",
+        "title": "代理出口",
+        "icon": "globe",
+        "entry": "src/panel.tsx",
+        "ui": "components"
+      }
+    ],
+    "hooks": [
+      {
+        "event": "agent.launch.before",
+        "onError": "deny"
+      },
+      {
+        "event": "agent.prompt.before",
+        "onError": "deny"
+      }
+    ],
+    "statusBarItems": [
+      {
+        "id": "egress",
+        "text": "代理出口",
+        "icon": "globe",
+        "command": "check"
+      }
+    ]
+  },
+  "capabilities": [
+    { "kind": "storage:own" }
+  ]
+}

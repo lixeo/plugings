@@ -1,0 +1,122 @@
+import { assert, mockHost, mountWorker, test } from 'orca/testing'
+import { samplePolicy, sampleSnapshot } from './panel.check.ts'
+import { health, parsePolicy } from './policy'
+import { activateWith } from './worker'
+
+const marker = 'HTTP_PROXY'
+const ipByRoute = Object.fromEntries(samplePolicy.exits.map(({ url, expectedIp }) => [url, expectedIp]))
+
+function launch(agent: string, env = {}) {
+  return { agent, workspaceId: 'workspace', workspaceKind: 'folder' as const, command: agent, env }
+}
+
+function prompt(agent: string | null) {
+  return { agent, terminalId: 'term', prompt: 'read one local fixture', inputKind: 'orchestration' as const }
+}
+
+function hostWithPolicy() {
+  return mockHost({
+    storage: { 'egress-policy-v1': JSON.stringify({ revision: 1, policy: samplePolicy }) }
+  })
+}
+
+test('loads legacy terminal rules and applies named overrides for new launches', async () => {
+  const { native: _native, ...legacy } = samplePolicy
+  const host = mockHost({
+    storage: { 'egress-policy-v1': JSON.stringify({ revision: 1, policy: legacy }) }
+  })
+  const module = {
+    default: (api: Parameters<typeof activateWith>[0]) => activateWith(api, {
+      agents: async () => sampleSnapshot.agents,
+      bots: async () => [],
+      probe: async (url) => ipByRoute[url] ?? null
+    })
+  }
+  let worker = await mountWorker(module, { host })
+  try {
+    const initial = await worker.request('egress.read', { refresh: true })
+    assert.equal(initial.revision, 1)
+    assert.deepEqual(initial.policy, samplePolicy)
+    const defaults = await worker.hooks.fire('agent.launch.before', launch('unlisted'))
+    const codex = await worker.hooks.fire('agent.launch.before', launch('CoDeX', { http_proxy: 'http://old:99' }))
+    if (defaults.kind !== 'continue' || codex.kind !== 'continue') throw new Error('healthy route refused')
+    assert.equal(defaults.event.env[marker], undefined)
+    for (const key of ['HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'http_proxy', 'https_proxy', 'all_proxy']) {
+      assert.equal(codex.event.env[key], samplePolicy.exits[1].url)
+    }
+    assert.equal(codex.event.env.NO_PROXY, 'localhost,127.0.0.1,::1')
+
+    const edited = { ...samplePolicy, defaultRule: { exitId: 'primary', mode: 'proxy' as const } }
+    assert.equal((await worker.request('egress.save', { revision: initial.revision, policy: edited })).revision, 2)
+    await assert.rejects(worker.request('egress.save', { revision: initial.revision, policy: samplePolicy }), /已在其他窗口更新/)
+    await worker.deactivate()
+    worker = await mountWorker(module, { host })
+    assert.deepEqual((await worker.request('egress.read', { refresh: true })).policy, edited)
+    const dsh = await worker.hooks.fire('agent.launch.before', launch('dsh', { existing: 'kept' }))
+    if (dsh.kind !== 'continue') throw new Error('healthy DeepSeek route refused')
+    assert.equal(dsh.event.env[marker], samplePolicy.exits[0].url)
+    assert.equal(dsh.event.env.existing, 'kept')
+    assert.equal(dsh.event.env.DSH_TUI_DISABLE_WIN32_INPUT_MODE, process.platform === 'win32' ? '1' : undefined)
+  } finally {
+    await worker.deactivate()
+  }
+})
+
+test('fails closed for an unhealthy route or an unknown agent with one unhealthy route', async () => {
+  const worker = await mountWorker({ default: (api) => activateWith(api, {
+    probe: async (url) => url === samplePolicy.exits[1].url ? ipByRoute[url] : '192.0.2.99',
+    agents: async () => [],
+    bots: async () => []
+  }) }, { host: hostWithPolicy() })
+  try {
+    const state = await worker.request('egress.read', { refresh: true })
+    assert.deepEqual(state.health.map(({ check }) => check.status), ['mismatch', 'verified'])
+    assert.equal((await worker.hooks.fire('agent.launch.before', launch('dsh'))).kind, 'deny')
+    assert.equal((await worker.hooks.fire('agent.launch.before', launch('codex'))).kind, 'continue')
+    assert.equal((await worker.hooks.fire('agent.prompt.before', prompt('codex'))).kind, 'continue')
+    assert.equal((await worker.hooks.fire('agent.prompt.before', prompt(null))).kind, 'deny')
+  } finally {
+    await worker.deactivate()
+  }
+})
+
+test('starts with a bounded wait and preserves normal null-agent handling', async () => {
+  const worker = await mountWorker({ default: (api) => activateWith(api, {
+    probe: async (url) => {
+      await new Promise<void>((resolve) => setTimeout(resolve, 35))
+      return ipByRoute[url] ?? null
+    },
+    agents: async () => [],
+    bots: async () => []
+  }) }, { host: hostWithPolicy() })
+  try {
+    const result = await worker.hooks.fire('agent.prompt.before', prompt(null))
+    assert.equal(result.kind, 'continue')
+  } finally {
+    await worker.deactivate()
+  }
+})
+
+test('rejects invalid replacements and detects expired exit checks', () => {
+  assert.throws(() => parsePolicy({ ...samplePolicy, defaultRule: { mode: 'proxy', exitId: 'deleted' } }), /选择规则引用/)
+  assert.throws(() => parsePolicy({
+    ...samplePolicy, rules: [...samplePolicy.rules, { ...samplePolicy.rules[0], agent: 'CODEX' }]
+  }), /只能选择一条/)
+  assert.throws(() => parsePolicy({
+    ...samplePolicy, exits: [{ ...samplePolicy.exits[0], url: 'http://user:password@127.0.0.1:7890' }, samplePolicy.exits[1]]
+  }), /代理地址/)
+  assert.equal(health(samplePolicy.exits[0], { ip: '192.0.2.10', time: 1 }, 45_001).status, 'stale')
+})
+
+test('denies operations if a previously saved policy cannot be read', async () => {
+  const host = mockHost({ storage: { 'egress-policy-v1': '{broken' } })
+  const worker = await mountWorker({ default: (api) => activateWith(api, {
+    agents: async () => [], bots: async () => []
+  }) }, { host })
+  try {
+    assert.equal((await worker.hooks.fire('agent.launch.before', launch('codex'))).kind, 'deny')
+    assert.match((await worker.request('egress.read', { refresh: false })).error ?? '', /无法读取/)
+  } finally {
+    await worker.deactivate()
+  }
+})

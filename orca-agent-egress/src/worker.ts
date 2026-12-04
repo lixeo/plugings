@@ -1,0 +1,303 @@
+import { execFile } from 'node:child_process'
+import { existsSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { promisify } from 'node:util'
+import type { OrcaWorkerApi } from 'orca/worker'
+import { startNativeBridge } from './native-bridge'
+import { probeExit } from './probe'
+import {
+  activeExitIds, canonicalIp, effectiveNativeRule, effectiveRule, health, launchEnvironment,
+  parseExit, parseSavedPolicy, requiredExits, type Sample
+} from './policy'
+import {
+  AGENT_ID, BOT_ID, type Agent, type Bot, type Exit, type NativeDecision, type NativeTarget,
+  type SavedPolicy, type Snapshot
+} from './protocol'
+
+const POLICY_KEY = 'egress-policy-v1'
+const HOOK_WAIT = 1_200
+const CHECK_PERIOD = 20_000
+const run = promisify(execFile)
+type Dependencies = {
+  probe: typeof probeExit
+  agents: () => Promise<Agent[]>
+  bots: () => Promise<Bot[]>
+  startBridge?: (resolve: (target: NativeTarget) => Promise<NativeDecision>) => ReturnType<typeof startNativeBridge>
+}
+
+async function orcaQuery(args: string[]) {
+  const name = process.platform === 'win32' ? 'orca.exe' : 'orca'
+  const runtime = dirname(process.execPath)
+  const candidates = [
+    process.env.ORCA_CLI_COMMAND,
+    join(runtime, 'resources', 'bin', name),
+    join(runtime, '..', 'Resources', 'bin', name)
+  ]
+  const executable = candidates.find((path) => path && existsSync(path)) ?? (process.platform === 'linux' ? 'orca-ide' : name)
+  const { stdout } = await run(executable, [...args, '--environment=local', '--json'], {
+    timeout: 6_000, maxBuffer: 2_000_000, windowsHide: true
+  })
+  const response = JSON.parse(stdout)
+  if (!response.ok) throw new Error('Orca CLI 查询失败')
+  return response.result
+}
+
+function isChoice(value: unknown, pattern: RegExp): value is Agent {
+  if (!value || typeof value !== 'object') return false
+  const choice = value as Record<string, unknown>
+  return typeof choice.id === 'string' && pattern.test(choice.id) && typeof choice.name === 'string'
+}
+
+async function installedAgents(): Promise<Agent[]> {
+  const { agents } = await orcaQuery(['agent', 'installed'])
+  if (!Array.isArray(agents)) return []
+  return agents.filter((agent): agent is Agent => isChoice(agent, AGENT_ID))
+    .map(({ id, name }) => ({ id, name }))
+}
+
+async function installedBots(): Promise<Bot[]> {
+  const { bots } = await orcaQuery(['bot', 'list'])
+  if (!Array.isArray(bots)) return []
+  return bots.filter((bot): bot is Bot =>
+    isChoice(bot, BOT_ID) && !('server' in bot) &&
+    'agent' in bot && typeof bot.agent === 'string' && AGENT_ID.test(bot.agent)
+  ).map(({ id, name, agent }) => ({ id, name, agent }))
+}
+
+async function until(result: Promise<unknown>, deadline: number) {
+  const remaining = deadline - Date.now()
+  if (remaining <= 0) return
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    await Promise.race([result, new Promise<void>((resolve) => { timer = setTimeout(resolve, remaining) })])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+export function activateWith(orca: OrcaWorkerApi, dependencies: Partial<Dependencies> = {}) {
+  const { probe = probeExit, agents = installedAgents, bots = installedBots, startBridge } = dependencies
+  let saved: SavedPolicy | null = null
+  let configError: string | null = null
+  let loaded = false
+  let saving = false
+  let stopped = false
+  const samples = new Map<string, Sample>()
+  const pending = new Map<string, Promise<Sample>>()
+  let installed: Agent[] = []
+  let roster: Bot[] = []
+  let listing: Promise<void> | undefined
+  let bridge: Awaited<ReturnType<typeof startNativeBridge>> | undefined
+  let bridgeError: string | null = null
+  const providersSeen = new Set<string>()
+
+  const ready = (async () => {
+    try {
+      const existing = await orca.storage.get(POLICY_KEY)
+      if (existing !== null) {
+        saved = parseSavedPolicy(typeof existing === 'string' ? JSON.parse(existing) : existing)
+      }
+    } catch {
+      configError = '无法读取代理规则。请在「代理出口」面板中检查配置。'
+    } finally {
+      loaded = true
+    }
+  })()
+
+  async function measure(url: string): Promise<Sample> {
+    try {
+      const ip = await probe(url)
+      return { ip: ip ? canonicalIp(ip) : null, time: Date.now() }
+    } catch {
+      return { ip: null, time: Date.now() }
+    }
+  }
+
+  function check(exit: Exit): Promise<Sample> {
+    const ongoing = pending.get(exit.url)
+    if (ongoing) return ongoing
+    const request = measure(exit.url).then((sample) => {
+      if (saved?.policy.exits.some(({ url }) => url === exit.url)) samples.set(exit.url, sample)
+      return sample
+    }).finally(() => pending.delete(exit.url))
+    pending.set(exit.url, request)
+    return request
+  }
+
+  function snapshot(): Snapshot {
+    return {
+      revision: saved?.revision ?? 0,
+      policy: saved?.policy ?? null,
+      health: (saved?.policy.exits ?? []).map((exit) => ({ id: exit.id, check: health(exit, samples.get(exit.url)) })),
+      agents: installed,
+      bots: roster,
+      native: { launcher: bridge?.launcher ?? null, providersSeen: [...providersSeen], error: bridgeError },
+      error: configError
+    }
+  }
+
+  async function statusBar() {
+    if (stopped) return
+    const active = activeExits()
+    const good = active.filter((exit) => health(exit, samples.get(exit.url)).status === 'verified').length
+    const text = configError ? '代理出口 · 配置异常' : active.length ? '代理出口 · ' + good + '/' + active.length : '代理出口 · 未配置'
+    try {
+      await orca.host.call('statusBar.update', {
+        id: 'egress', text, tooltip: text,
+        tone: configError || good < active.length ? 'warning' : active.length ? 'success' : 'neutral'
+      })
+    } catch {
+      // Status bar presentation has no effect on the hook decision.
+    }
+  }
+
+  async function refresh(all = false) {
+    await ready
+    if (saved && !stopped) {
+      const exits = all ? saved.policy.exits : activeExits()
+      await Promise.all(exits.map(check))
+    }
+    await statusBar()
+  }
+
+  function discover() {
+    listing ??= Promise.all([
+      agents().then((choices) => { installed = choices }).catch(() => {}),
+      bots().then((choices) => { roster = choices }).catch(() => {})
+    ]).then(() => {}).finally(() => { listing = undefined })
+    return listing
+  }
+
+  function activeExits() {
+    if (!saved) return []
+    const ids = activeExitIds(saved.policy)
+    return saved.policy.exits.filter(({ id }) => ids.has(id))
+  }
+
+  async function loadingError(deadline: number) {
+    if (!loaded) await until(ready, deadline)
+    return configError ?? (loaded ? null : '代理规则尚未加载。')
+  }
+
+  async function checkForLaunch(exits: Exit[], deadline: number) {
+    const needing = exits.filter((exit) => {
+      const status = health(exit, samples.get(exit.url)).status
+      return status === 'pending' || status === 'stale' || pending.has(exit.url)
+    })
+    if (needing.length) await until(Promise.all(needing.map(check)), deadline)
+  }
+
+  function unverified(exits: Exit[]) {
+    return exits.filter((exit) => health(exit, samples.get(exit.url)).status !== 'verified')
+  }
+
+  async function decide(agent: string | null) {
+    const deadline = Date.now() + HOOK_WAIT
+    const failed = await loadingError(deadline)
+    if (failed) return { deny: failed }
+    if (!saved) return { proxy: undefined }
+    await checkForLaunch(requiredExits(saved.policy, agent), deadline)
+
+    // A save during a check must use the newly applied policy and its own verification.
+    const policy = saved.policy
+    const blocked = unverified(requiredExits(policy, agent))
+    if (blocked.length) {
+      return { deny: (agent?.trim() || '未知 Agent') + ' 所需出口未通过校验 · ' + blocked.map(({ name }) => name).join('、') }
+    }
+    if (!agent?.trim()) return { proxy: undefined }
+    const rule = effectiveRule(policy, agent)
+    return { proxy: rule.mode === 'proxy' ? policy.exits.find(({ id }) => id === rule.exitId)!.url : undefined }
+  }
+
+  function nativeSelection(target: NativeTarget) {
+    const policy = saved?.policy
+    if (!policy) return null
+    if (target.botId === undefined && (policy.native.botDefault || policy.native.botRules.length)) {
+      return 'identify-bot' as const
+    }
+    const rule = effectiveNativeRule(policy.native, target)
+    if (!rule) return null
+    const exit = policy.exits.find(({ id }) => id === rule.exitId)!
+    return { exit, proxy: rule.mode === 'proxy' ? exit.url : undefined }
+  }
+
+  async function decideNative(target: NativeTarget): Promise<NativeDecision> {
+    const deadline = Date.now() + HOOK_WAIT
+    const failed = await loadingError(deadline)
+    if (failed) return { kind: 'deny', reason: failed }
+    const before = nativeSelection(target)
+    if (before === 'identify-bot') return { kind: before }
+    if (before) await checkForLaunch([before.exit], deadline)
+    const chosen = nativeSelection(target)
+    if (chosen === 'identify-bot') return { kind: chosen }
+    providersSeen.add(target.agent)
+    if (chosen && unverified([chosen.exit]).length) {
+      return { kind: 'deny', reason: '所需出口未通过校验 · ' + chosen.exit.name }
+    }
+    return { kind: 'allow', env: launchEnvironment({}, target.agent, chosen?.proxy) }
+  }
+
+  const bridgeReady = startBridge?.(decideNative).then((result) => {
+    if (stopped) result.close()
+    else bridge = result
+  }).catch(() => { bridgeError = '启动器服务不可用。请重新加载插件。' })
+
+  orca.hooks.on('agent.launch.before', async (event, next) => {
+    const decision = await decide(event.agent)
+    return decision.deny ? { deny: decision.deny } : next({
+      ...event, env: launchEnvironment(event.env, event.agent, decision.proxy)
+    })
+  })
+  orca.hooks.on('agent.prompt.before', async (event, next) => {
+    const decision = await decide(event.agent)
+    return decision.deny ? { deny: decision.deny } : next(event)
+  })
+  orca.commands.register('check', async () => {
+    await refresh(true)
+    return snapshot()
+  })
+  orca.panels.handle('egress.read', async ({ refresh: requested }) => {
+    await ready
+    await Promise.all([bridgeReady, discover(), requested ? refresh(true) : Promise.resolve()])
+    return snapshot()
+  })
+  orca.panels.handle('egress.save', async (input) => {
+    await ready
+    const edited = parseSavedPolicy(input)
+    if (saving || edited.revision !== (saved?.revision ?? 0)) {
+      throw new Error('规则已在其他窗口更新。刷新后再编辑。')
+    }
+    saving = true
+    try {
+      const next = { revision: edited.revision + 1, policy: edited.policy }
+      await orca.storage.set(POLICY_KEY, JSON.stringify(next))
+      saved = next
+      configError = null
+      for (const url of samples.keys()) {
+        if (!next.policy.exits.some((exit) => exit.url === url)) samples.delete(url)
+      }
+    } finally {
+      saving = false
+    }
+    await refresh()
+    return snapshot()
+  })
+  orca.panels.handle('egress.test', async (input) => {
+    const exit = parseExit(input)
+    return health(exit, await measure(exit.url))
+  })
+
+  void refresh()
+  const timer = setInterval(() => { void refresh() }, CHECK_PERIOD)
+  timer.unref?.()
+  return () => { stopped = true; clearInterval(timer); bridge?.close() }
+}
+
+let stop: (() => void) | undefined
+export default function activate(orca: OrcaWorkerApi) {
+  const profile = process.env.ORCA_USER_DATA_PATH
+  stop = activateWith(orca, { startBridge: profile ? (resolve) => startNativeBridge(profile, resolve) : undefined })
+}
+export function deactivate() {
+  stop?.()
+}

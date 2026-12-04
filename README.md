@@ -14,3 +14,9 @@ pstack 是一个包含 34 个技能的 Orca 工程工作流包。主入口 `pote
 在 Orca 的 Codex 对话里输入 `用 $poteto-mode 审查当前改动` 即可调用主入口。模型默认继承当前代理的设置，也可以用 `$setup-pstack` 调整。[Orca 运行说明](pstack/skills/poteto-mode/references/orca-runtime.md)
 
 本包移植自 Lauren Tan 的 pstack 0.9.0，保留上游 MIT 许可证。[上游源码](https://github.com/poteto/plugins/tree/74dd2291e8e37b12fd6dc49b2acbd655c6bdaf12/pstack) · [许可证](pstack/LICENSE)
+
+## Orca 插件
+
+### 代理出口
+
+在 Orca 面板中管理终端 Agent、原生 Chat 和 Bots 的网络出口。支持按 Agent 或 Bot 指定出口，并校验代理连通性和公网 IP。[安装与配置](orca-agent-egress/README.md)

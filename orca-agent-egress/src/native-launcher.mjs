@@ -1,0 +1,154 @@
+import { execFile, spawn } from 'node:child_process'
+import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
+import http from 'node:http'
+import { isAbsolute, join } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { promisify } from 'node:util'
+
+export const BRIDGE_DIR = 'orca-agent-egress'
+export const BRIDGE_FILE = 'native-bridge.json'
+const ROUTE_PATH = '/native/route'
+const PROXY_KEYS = new Set([
+  'HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'NO_PROXY', 'NODE_USE_ENV_PROXY',
+  'DSH_TUI_DISABLE_WIN32_INPUT_MODE'
+])
+const botIdPattern = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/
+const exec = promisify(execFile)
+
+export function sign(key, direction, nonce, body) {
+  return createHmac('sha256', key).update(direction + '\0' + nonce + '\0' + body).digest('hex')
+}
+
+export function matchesMac(actual, expected) {
+  return typeof actual === 'string' && /^[a-f0-9]{64}$/.test(actual) &&
+    timingSafeEqual(Buffer.from(actual, 'hex'), Buffer.from(expected, 'hex'))
+}
+
+export function selectedBot(result) {
+  if (result?.ok !== true || !Array.isArray(result.result?.bots)) {
+    throw new Error('无法从 Orca 确认 Bot 身份')
+  }
+  const self = result.result.bots.filter((bot) => bot?.self === true && !bot.server)
+  if (self.length === 0) return null
+  if (self.length !== 1 || typeof self[0].id !== 'string' || !botIdPattern.test(self[0].id)) {
+    throw new Error('Orca 返回了无法识别的 Bot 身份')
+  }
+  return self[0].id
+}
+
+async function currentBot() {
+  const executable = process.env.ORCA_CLI_COMMAND
+  if (!executable || !isAbsolute(executable)) throw new Error('Orca CLI 路径不可用')
+  const { stdout } = await exec(executable, ['bot', 'list', '--environment=local', '--json'], {
+    windowsHide: true, timeout: 6_000, maxBuffer: 2_000_000
+  }).catch(() => { throw new Error('Orca Bot 身份查询失败或超时') })
+  return selectedBot(JSON.parse(stdout))
+}
+
+async function routeRequest(profile, target) {
+  const filename = join(profile, BRIDGE_DIR, BRIDGE_FILE)
+  const { key, port, version } = JSON.parse(await readFile(filename, 'utf8').catch(() => {
+    throw new Error('代理出口插件启动器服务未就绪，请检查插件状态')
+  }))
+  if (version !== 1 || !Number.isInteger(port) || port < 1 || port > 65_535 ||
+      typeof key !== 'string' || !/^[a-f0-9]{64}$/.test(key)) {
+    throw new Error('代理出口插件启动器版本不匹配，请刷新插件')
+  }
+  const body = JSON.stringify(target)
+  const nonce = randomBytes(24).toString('hex')
+  return new Promise((resolve, reject) => {
+    const request = http.request({
+      hostname: '127.0.0.1', port, path: ROUTE_PATH, method: 'POST', agent: false,
+      headers: {
+        'content-type': 'application/json', 'content-length': Buffer.byteLength(body),
+        'x-egress-nonce': nonce, 'x-egress-mac': sign(key, 'request', nonce, body)
+      }
+    }, (response) => {
+      let received = ''
+      response.setEncoding('utf8')
+      response.on('error', reject)
+      response.on('data', (chunk) => {
+        received += chunk
+        if (received.length > 8_192) request.destroy(new Error('代理出口插件响应过长'))
+      })
+      response.on('end', () => {
+        if (response.statusCode !== 200 ||
+            !matchesMac(response.headers['x-egress-mac'], sign(key, 'response', nonce, received))) {
+          reject(new Error('代理出口插件启动器认证失败'))
+          return
+        }
+        try {
+          resolve(JSON.parse(received))
+        } catch (error) {
+          reject(error)
+        }
+      })
+    })
+    const timer = setTimeout(() => request.destroy(new Error('代理出口规则查询超时')), 4_000)
+    request.once('error', reject)
+    request.once('close', () => clearTimeout(timer))
+    request.end(body)
+  })
+}
+
+export async function launchOverlay(profile, agent, lookupBot = currentBot) {
+  let decision = await routeRequest(profile, { agent })
+  if (decision.kind === 'identify-bot') {
+    decision = await routeRequest(profile, { agent, botId: await lookupBot() })
+  }
+  if (decision.kind === 'deny') throw new Error(decision.reason)
+  if (decision.kind !== 'allow' || typeof decision.env !== 'object' || decision.env === null ||
+      Object.entries(decision.env).some(([key, value]) => !PROXY_KEYS.has(key.toUpperCase()) ||
+        typeof value !== 'string' || /[\x00-\x1f\x7f]/.test(value))) {
+    throw new Error('代理出口插件返回了无效的环境配置')
+  }
+  return decision.env
+}
+
+function processEnvironment(overlay) {
+  const replaced = new Set(Object.keys(overlay).map((name) => name.toUpperCase()))
+  const inherited = Object.fromEntries(
+    Object.entries(process.env).filter(([name]) => !replaced.has(name.toUpperCase()))
+  )
+  return { ...inherited, ...overlay }
+}
+
+async function main(args) {
+  const [option, agent, separator, executable, ...forwarded] = args
+  if (option !== '--agent' || !/^[a-z][a-z0-9._-]{0,63}$/.test(agent ?? '') ||
+      separator !== '--' || !executable) {
+    throw new Error('usage: node launcher.mjs --agent <agent-id> -- <agent-program> [args]')
+  }
+  let env = process.env
+  if (process.env.ORCA_STRUCTURED_SESSION) {
+    const profile = process.env.ORCA_USER_DATA_PATH
+    if (!profile || !isAbsolute(profile) || !process.env.ORCA_AGENT_SESSION_ID) {
+      throw new Error('Orca 原生会话身份或配置目录不可用')
+    }
+    env = processEnvironment(await launchOverlay(profile, agent))
+  }
+
+  const child = spawn(executable, forwarded, { stdio: 'inherit', env, windowsHide: true })
+  const interrupt = () => child.kill('SIGINT')
+  const terminate = () => child.kill('SIGTERM')
+  process.on('SIGINT', interrupt)
+  process.on('SIGTERM', terminate)
+  try {
+    const code = await new Promise((resolve, reject) => {
+      child.once('error', reject)
+      child.once('exit', (code, signal) => resolve(code ?? (signal === 'SIGINT' ? 130 : 143)))
+    })
+    process.exitCode = code
+  } finally {
+    process.off('SIGINT', interrupt)
+    process.off('SIGTERM', terminate)
+  }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  void main(process.argv.slice(2)).catch((error) => {
+    console.error('[Orca 代理出口] ' + (error instanceof Error ? error.message : String(error)))
+    process.exitCode = 1
+  })
+}
