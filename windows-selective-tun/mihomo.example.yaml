@@ -1,0 +1,120 @@
+# Reference output. Generate your own machine paths with build.py.
+{
+  "mode": "rule",
+  "mixed-port": 7890,
+  "allow-lan": false,
+  "bind-address": "127.0.0.1",
+  "ipv6": true,
+  "find-process-mode": "always",
+  "tun": {
+    "enable": false,
+    "device": "Meta",
+    "stack": "gvisor",
+    "auto-route": true,
+    "auto-detect-interface": true,
+    "strict-route": true,
+    "dns-hijack": [
+      "any:53",
+      "tcp://any:53"
+    ]
+  },
+  "dns": {
+    "enable": true,
+    "ipv6": true,
+    "enhanced-mode": "fake-ip",
+    "fake-ip-range": "198.18.0.1/16",
+    "respect-rules": true,
+    "default-nameserver": [
+      "https://1.1.1.1/dns-query#Protected"
+    ],
+    "nameserver": [
+      "https://1.1.1.1/dns-query#Protected",
+      "https://1.0.0.1/dns-query#Protected"
+    ],
+    "proxy-server-nameserver": [
+      "https://1.1.1.1/dns-query#Protected"
+    ]
+  },
+  "proxies": [
+    {
+      "name": "Protected",
+      "type": "socks5",
+      "server": "127.0.0.1",
+      "port": 18080,
+      "udp": true
+    },
+    {
+      "name": "Account",
+      "type": "http",
+      "server": "127.0.0.1",
+      "port": 18081
+    }
+  ],
+  "rule-providers": {
+    "browser": {
+      "type": "inline",
+      "behavior": "classical",
+      "payload": [
+        "PROCESS-PATH-REGEX,(?i)^C:\\\\Users\\\\Example\\\\AppData\\\\Local\\\\Google\\\\Chrome\\\\Application\\\\.+\\.exe$",
+        "PROCESS-PATH-REGEX,(?i)^C:\\\\Program\\ Files\\ \\(x86\\)\\\\Microsoft\\\\Edge\\\\Application\\\\.+\\.exe$",
+        "PROCESS-PATH-REGEX,(?i)^C:\\\\Users\\\\Example\\\\\\.local\\\\share\\\\ego\\\\runtime\\\\Chrome\\-bin\\\\.+\\.exe$"
+      ]
+    },
+    "primary": {
+      "type": "inline",
+      "behavior": "classical",
+      "payload": [
+        "PROCESS-PATH-REGEX,(?i)^C:\\\\Users\\\\Example\\\\AppData\\\\Local\\\\Programs\\\\Orca\\\\.+\\.exe$",
+        "PROCESS-PATH-REGEX,(?i)^C:\\\\Users\\\\Example\\\\AppData\\\\Local\\\\Programs\\\\Antigravity\\\\.+\\.exe$",
+        "PROCESS-PATH,C:\\Apps\\PrivateClients\\Claude\\claude.exe",
+        "PROCESS-PATH,C:\\Apps\\PrivateClients\\Gemini\\node.exe"
+      ]
+    },
+    "account": {
+      "type": "inline",
+      "behavior": "classical",
+      "payload": [
+        "PROCESS-PATH-REGEX,(?i)^C:\\\\Apps\\\\AccountClient\\\\.+\\.exe$"
+      ]
+    },
+    "subscription": {
+      "type": "inline",
+      "behavior": "classical",
+      "payload": [
+        "PROCESS-PATH-REGEX,(?i)^C:\\\\Apps\\\\ApprovedRuntime\\\\.+\\.exe$"
+      ]
+    },
+    "account-domains": {
+      "type": "inline",
+      "behavior": "classical",
+      "payload": [
+        "DOMAIN-SUFFIX,chatgpt.com",
+        "DOMAIN-SUFFIX,openai.com",
+        "DOMAIN-SUFFIX,oaistatic.com",
+        "DOMAIN-SUFFIX,oaiusercontent.com"
+      ]
+    }
+  },
+  "rules": [
+    "RULE-SET,account,Account",
+    "AND,((RULE-SET,subscription),(RULE-SET,account-domains)),Account",
+    "RULE-SET,subscription,REJECT",
+    "AND,((RULE-SET,browser),(NETWORK,udp)),REJECT",
+    "SUB-RULE,(RULE-SET,browser),protected-traffic",
+    "SUB-RULE,(RULE-SET,primary),protected-traffic",
+    "PROCESS-NAME-REGEX,(?i)^(?:chrome\\.exe|msedge\\.exe|ego\\.exe|Orca\\.exe|codex\\.exe|ChatGPT\\.exe|claude\\.exe|Antigravity\\.exe|agy\\.exe)$,REJECT",
+    "IP-CIDR,1.1.1.1/32,Protected,no-resolve",
+    "IP-CIDR,1.0.0.1/32,Protected,no-resolve",
+    "IP-CIDR,9.9.9.9/32,Protected,no-resolve",
+    "IP-CIDR,149.112.112.112/32,Protected,no-resolve",
+    "MATCH,DIRECT"
+  ],
+  "sub-rules": {
+    "protected-traffic": [
+      "IP-CIDR6,::/0,REJECT,no-resolve",
+      "NETWORK,tcp,Protected",
+      "NETWORK,udp,Protected",
+      "MATCH,REJECT"
+    ]
+  }
+}

@@ -20,3 +20,9 @@ pstack 是一个包含 34 个技能的 Orca 工程工作流包。主入口 `pote
 ### 代理出口
 
 在 Orca 面板中管理终端 Agent、原生 Chat 和 Bots 的网络出口。支持按 Agent 或 Bot 指定出口，并校验代理连通性和公网 IP。[安装与配置](orca-agent-egress/README.md)
+
+## Windows 网络
+
+### 按需 TUN 分流
+
+登记的浏览器和 AI 使用固定出口，游戏和其他未登记程序默认走 Wi-Fi。有独立账号的客户端可使用第二出口。目录含 Mihomo 配置、Windows DNS 与防火墙工具、WireGuard 中转示例及断链验收步骤。[部署与验收](windows-selective-tun/README.md)

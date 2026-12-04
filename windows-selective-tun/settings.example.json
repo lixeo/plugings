@@ -1,0 +1,84 @@
+{
+  "mixedPort": 7890,
+  "protectedSocksPort": 18080,
+  "accountPort": 18081,
+  "accountProxyType": "http",
+  "wifiInterface": "Wi-Fi",
+  "tunInterface": "Meta",
+  "protectedDns": [
+    "https://1.1.1.1/dns-query",
+    "https://1.0.0.1/dns-query"
+  ],
+  "wifiDns": {
+    "servers": [
+      "9.9.9.9",
+      "149.112.112.112"
+    ],
+    "template": "https://dns.quad9.net/dns-query"
+  },
+  "tailnetSuffix": null,
+  "applications": [
+    {
+      "role": "browser",
+      "kind": "tree",
+      "path": "%LOCALAPPDATA%\\Google\\Chrome\\Application"
+    },
+    {
+      "role": "browser",
+      "kind": "tree",
+      "path": "%ProgramFiles(x86)%\\Microsoft\\Edge\\Application"
+    },
+    {
+      "role": "browser",
+      "kind": "tree",
+      "path": "%USERPROFILE%\\.local\\share\\ego\\runtime\\Chrome-bin"
+    },
+    {
+      "role": "primary",
+      "kind": "tree",
+      "path": "%LOCALAPPDATA%\\Programs\\Orca"
+    },
+    {
+      "role": "primary",
+      "kind": "tree",
+      "path": "%LOCALAPPDATA%\\Programs\\Antigravity"
+    },
+    {
+      "role": "primary",
+      "kind": "file",
+      "path": "C:\\Apps\\PrivateClients\\Claude\\claude.exe"
+    },
+    {
+      "role": "primary",
+      "kind": "file",
+      "path": "C:\\Apps\\PrivateClients\\Gemini\\node.exe"
+    },
+    {
+      "role": "account",
+      "kind": "tree",
+      "path": "C:\\Apps\\AccountClient"
+    },
+    {
+      "role": "subscription",
+      "kind": "tree",
+      "path": "C:\\Apps\\ApprovedRuntime"
+    }
+  ],
+  "subscriptionDomains": [
+    "chatgpt.com",
+    "openai.com",
+    "oaistatic.com",
+    "oaiusercontent.com"
+  ],
+  "reservedNames": [
+    "chrome.exe",
+    "msedge.exe",
+    "ego.exe",
+    "Orca.exe",
+    "codex.exe",
+    "ChatGPT.exe",
+    "claude.exe",
+    "Antigravity.exe",
+    "agy.exe"
+  ]
+}

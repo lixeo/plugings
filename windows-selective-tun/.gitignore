@@ -1,0 +1,8 @@
+out*/
+settings.local*.json
+host.json
+mihomo.yaml
+wireguard-client.local*.yaml
+private-wg/
+*.key
+__pycache__/

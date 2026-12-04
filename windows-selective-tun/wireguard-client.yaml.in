@@ -1,0 +1,30 @@
+# Render both key placeholders into a private copy before invoking Mihomo.
+mode: rule
+allow-lan: false
+ipv6: false
+log-level: warning
+tun:
+  enable: false
+listeners:
+  - name: protected-loopback
+    type: mixed
+    listen: 127.0.0.1
+    port: 18080
+    udp: true
+proxies:
+  - name: WG
+    type: wireguard
+    server: 192.0.2.10
+    port: 443
+    ip: 10.77.0.2
+    private-key: "CLIENT_PRIVATE_KEY"
+    public-key: "EXIT_PUBLIC_KEY"
+    allowed-ips: ["0.0.0.0/0"]
+    interface-name: Wi-Fi
+    persistent-keepalive: 25
+    mtu: 1380
+    udp: true
+    remote-dns-resolve: true
+    dns: [1.1.1.1]
+rules:
+  - MATCH,WG
