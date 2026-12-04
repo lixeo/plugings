@@ -10,13 +10,22 @@ import {
   parseExit, parseSavedPolicy, requiredExits, type Sample
 } from './policy'
 import {
-  AGENT_ID, BOT_ID, type Agent, type Bot, type Exit, type NativeDecision, type NativeTarget,
+  AGENT_ID, BOT_ID, type Agent, type Bot, type Exit, type Health, type NativeDecision, type NativeTarget,
   type SavedPolicy, type Snapshot
 } from './protocol'
 
 const POLICY_KEY = 'egress-policy-v1'
 const HOOK_WAIT = 1_200
 const CHECK_PERIOD = 20_000
+const STATUS_BAR_TEXT_LIMIT = 64
+const STATUS_BAR_TOOLTIP_LIMIT = 256
+const HEALTH_LABEL: Record<Health['status'], string> = {
+  pending: '待校验',
+  verified: '已校验',
+  unavailable: '连接失败',
+  mismatch: 'IP 不符',
+  stale: '已过期'
+}
 const run = promisify(execFile)
 type Dependencies = {
   probe: typeof probeExit
@@ -73,6 +82,16 @@ async function until(result: Promise<unknown>, deadline: number) {
   } finally {
     clearTimeout(timer)
   }
+}
+
+function fitStatusLabels(labels: string[], separator: string, limit: number): string {
+  for (let count = labels.length; count > 0; count--) {
+    const visible = labels.slice(0, count)
+    if (count < labels.length) visible.push('+' + (labels.length - count))
+    const text = visible.join(separator)
+    if (text.length <= limit) return text
+  }
+  return '+' + labels.length
 }
 
 export function activateWith(orca: OrcaWorkerApi, dependencies: Partial<Dependencies> = {}) {
@@ -141,13 +160,26 @@ export function activateWith(orca: OrcaWorkerApi, dependencies: Partial<Dependen
 
   async function statusBar() {
     if (stopped) return
-    const active = activeExits()
-    const good = active.filter((exit) => health(exit, samples.get(exit.url)).status === 'verified').length
-    const text = configError ? '代理出口 · 配置异常' : active.length ? '代理出口 · ' + good + '/' + active.length : '代理出口 · 未配置'
+    const readings = activeExits().map((exit) => ({ exit, ...health(exit, samples.get(exit.url)) }))
+    const labels = readings.map(({ status, observedIp }) => {
+      if (status === 'verified' && observedIp) return observedIp
+      if (status === 'mismatch' && observedIp) return observedIp + '（不符）'
+      return HEALTH_LABEL[status]
+    })
+    const details = readings.map(({ exit, status, observedIp }) => {
+      const name = exit.name + ' · '
+      if (status === 'verified' && observedIp) return name + observedIp + '（已校验）'
+      if (status === 'mismatch' && observedIp) return name + observedIp + ' · IP 不符（预期 ' + exit.expectedIp + '）'
+      return name + (observedIp ? observedIp + ' · ' : '') + HEALTH_LABEL[status]
+    })
+    const fallback = configError ? '代理出口 · 配置异常' : '代理出口 · 未配置'
+    const text = labels.length ? fitStatusLabels(labels, ' / ', STATUS_BAR_TEXT_LIMIT) : fallback
+    const tooltip = details.length ? fitStatusLabels(details, ' ｜ ', STATUS_BAR_TOOLTIP_LIMIT) : configError ?? fallback
+    const warning = configError || readings.some(({ status }) => status !== 'verified')
     try {
       await orca.host.call('statusBar.update', {
-        id: 'egress', text, tooltip: text,
-        tone: configError || good < active.length ? 'warning' : active.length ? 'success' : 'neutral'
+        id: 'egress', text, tooltip,
+        tone: warning ? 'warning' : readings.length ? 'success' : 'neutral'
       })
     } catch {
       // Status bar presentation has no effect on the hook decision.
@@ -173,8 +205,8 @@ export function activateWith(orca: OrcaWorkerApi, dependencies: Partial<Dependen
 
   function activeExits() {
     if (!saved) return []
-    const ids = activeExitIds(saved.policy)
-    return saved.policy.exits.filter(({ id }) => ids.has(id))
+    const exitsById = new Map(saved.policy.exits.map((exit) => [exit.id, exit]))
+    return [...activeExitIds(saved.policy)].map((id) => exitsById.get(id)!)
   }
 
   async function loadingError(deadline: number) {

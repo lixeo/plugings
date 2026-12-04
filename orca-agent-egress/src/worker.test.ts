@@ -20,6 +20,64 @@ function hostWithPolicy() {
   })
 }
 
+test('shows the measured default and dedicated IPs with clear probe failures', async () => {
+  const host = mockHost({ storage: {
+    'egress-policy-v1': JSON.stringify({ revision: 1, policy: { ...samplePolicy, exits: [...samplePolicy.exits].reverse() } })
+  } })
+  const [primary, secondary] = samplePolicy.exits
+  let unavailable = false
+  const worker = await mountWorker({ default: (api) => activateWith(api, {
+    probe: async (url) => unavailable ? (url === primary.url ? '192.0.2.99' : null) : ipByRoute[url],
+    agents: async () => [],
+    bots: async () => []
+  }) }, { host })
+  try {
+    await worker.request('egress.read', { refresh: true })
+    assert.deepEqual(host.callsOf('statusBar.update').at(-1), {
+      id: 'egress',
+      text: primary.expectedIp + ' / ' + secondary.expectedIp,
+      tooltip: '主要出口 · 192.0.2.10（已校验） ｜ 专用出口 · 192.0.2.20（已校验）',
+      tone: 'success'
+    })
+
+    unavailable = true
+    await worker.request('egress.read', { refresh: true })
+    assert.deepEqual(host.callsOf('statusBar.update').at(-1), {
+      id: 'egress',
+      text: '192.0.2.99（不符） / 连接失败',
+      tooltip: '主要出口 · 192.0.2.99 · IP 不符（预期 192.0.2.10） ｜ 专用出口 · 连接失败',
+      tone: 'warning'
+    })
+  } finally {
+    await worker.deactivate()
+  }
+})
+
+test('fits long exit IPs in the status bar without clipping an address', async () => {
+  const ips = ['2001:db8:1111:2222:3333:4444:5555:6666', '2001:db8:7777:8888:9999:aaaa:bbbb:cccc']
+  const exits = samplePolicy.exits.map((exit, index) => ({ ...exit, expectedIp: ips[index] }))
+  const routes = Object.fromEntries(exits.map(({ url, expectedIp }) => [url, expectedIp]))
+  const host = mockHost({ storage: {
+    'egress-policy-v1': JSON.stringify({ revision: 1, policy: { ...samplePolicy, exits } })
+  } })
+  const worker = await mountWorker({ default: (api) => activateWith(api, {
+    probe: async (url) => routes[url],
+    agents: async () => [],
+    bots: async () => []
+  }) }, { host })
+  try {
+    await worker.request('egress.read', { refresh: true })
+    assert.deepEqual(host.callsOf('statusBar.update').at(-1), {
+      id: 'egress',
+      text: ips[0] + ' / +1',
+      tooltip: '主要出口 · ' + ips[0] + '（已校验） ｜ 专用出口 · ' + ips[1] + '（已校验）',
+      tone: 'success'
+    })
+  } finally {
+    await worker.deactivate()
+  }
+})
+
 test('loads legacy terminal rules and applies named overrides for new launches', async () => {
   const { native: _native, ...legacy } = samplePolicy
   const host = mockHost({
