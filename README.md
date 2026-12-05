@@ -22,7 +22,7 @@ pstack 是一个包含 34 个技能的 Orca 工程工作流包。主入口 `pote
 | 实现 | 适用场景 |
 | --- | --- |
 | [Windows 代理出口](orca-agent-egress/README.md) | 在面板按 Agent 或 Bot 选择出口、检查代理和公网 IP。终端与原生启动器设置进程环境，也可继承系统分流。主机级断流需另配 Windows 网络策略。 |
-| [Linux Agent Egress Control](orca-agent-egress-linux/README.md) | 在 Linux x86-64 上将受管 Agent 放入独立网络命名空间。支持全局代理、按 Agent 覆盖、阻断与健康探测恢复。原生 Chat、Bot、会话恢复和配对执行需要支持绑定协议的 Orca 宿主。 |
+| [Linux Agent Egress Control](orca-agent-egress-linux/README.md) | 在 Linux x86-64 上将受管 Agent 放入独立网络命名空间。支持全局代理、按 Agent 覆盖、阻断与健康探测恢复。原生 Chat、Bot、worker、会话恢复和配对执行可使用 [Orca 1.4.288 宿主补丁](orca-agent-egress-host/README.md)。 |
 
 ## Windows 网络
 
