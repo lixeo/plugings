@@ -1,0 +1,67 @@
+{
+  "manifestVersion": 2,
+  "id": "agent-egress-control",
+  "name": "Agent Egress Control",
+  "description": "Isolate supported Linux agent processes and their descendants. Route through a global or per-agent proxy and block traffic when its health check fails.",
+  "version": "0.2.0",
+  "engines": { "orca": ">=1.4.288" },
+  "execution": "trusted-worker",
+  "main": "src/worker.mjs",
+  "capabilities": [
+    { "kind": "settings:own" },
+    { "kind": "workspace:read" }
+  ],
+  "contributes": {
+    "hooks": [
+      { "event": "agent.launch.before", "onError": "deny" }
+    ],
+    "panels": [
+      { "id": "egress", "title": "Agent Egress", "icon": "globe", "entry": "src/panel.jsx", "ui": "components" }
+    ],
+    "commands": [
+      { "id": "agent-egress.status", "title": "Agent Egress: Show status" }
+    ],
+    "statusBarItems": [
+      {
+        "id": "egress",
+        "text": "Egress",
+        "icon": "globe",
+        "command": "agent-egress.status"
+      }
+    ],
+    "settings": [
+      {
+        "key": "strict",
+        "title": "Enforce isolation on supported agent launches",
+        "description": "Orca 1.4.288 supports new local Agent terminals. Native Chat, Bots, restored sessions and paired execution require a host with the binding protocol.",
+        "type": "boolean",
+        "default": false
+      },
+      {
+        "key": "runtimePath",
+        "title": "Linux launcher path",
+        "description": "Absolute path to launch.py from a reviewed runtime build kept outside agent workspaces.",
+        "type": "string",
+        "maxLength": 4096,
+        "default": ""
+      },
+      {
+        "key": "stateDirectory",
+        "title": "Isolated agent home directory",
+        "description": "Optional absolute path. Defaults to ~/.local/state/orca-agent-egress, with one home per agent ID.",
+        "type": "string",
+        "maxLength": 4096,
+        "default": ""
+      },
+      {
+        "key": "policy",
+        "title": "Proxy policy",
+        "description": "Use an upstream ID or block for global and each agent override. Each upstream needs a numeric host, TCP port and an HTTP(S) probe URL that returns 204 through CONNECT.",
+        "type": "string",
+        "multiline": true,
+        "maxLength": 10000,
+        "default": "{\n  \"version\": 1,\n  \"global\": \"block\",\n  \"upstreams\": {},\n  \"agents\": {}\n}"
+      }
+    ]
+  }
+}
