@@ -15,6 +15,20 @@ pstack 是一个包含 34 个技能的 Orca 工程工作流包。主入口 `pote
 
 本包移植自 Lauren Tan 的 pstack 0.9.0，保留上游 MIT 许可证。[上游源码](https://github.com/poteto/plugins/tree/74dd2291e8e37b12fd6dc49b2acbd655c6bdaf12/pstack) · [许可证](pstack/LICENSE)
 
+## DeepSeek Harness Desktop Skill
+
+### pstack DSH 迁移版
+
+保留上述 Orca 版本，另提供 34 个技能的 DSH 适配版。它将子代理、模型选择、任务续跑和文件工具映射到 DSH，并保留原有显式调用策略与 MIT 许可证。安装目录为 `${DSH_HOME}/skills/`，不是 Desktop 应用安装目录或 profile 目录。
+
+```bash
+python3 pstack/dsh/build.py
+python3 pstack/dsh/install.py
+python3 pstack/dsh/install.py --check
+```
+
+请在 Desktop 提供的终端环境中执行，或明确设置当前 Desktop 使用的 `DSH_HOME`。独立终端未设置该变量时使用 `~/.dsh`，不一定是 Desktop 的数据目录。使用方式、验证与宿主差异见 [DSH 迁移说明](pstack/dsh/README.md)。
+
 ## Orca 插件
 
 ### Agent 代理管理
