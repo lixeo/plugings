@@ -226,7 +226,16 @@ def relay_stdio(command, env):
 
 async def run_inside(host_net, host_pid, command, *, pipe_stdio=False):
     verify_inside(host_net, host_pid)
-    if ctypes.CDLL(None, use_errno=True).prctl(PR_SET_DUMPABLE, 0, 0, 0, 0) != 0:
+    libc = ctypes.CDLL(None, use_errno=True)
+    libc.prctl.argtypes = [
+        ctypes.c_int,
+        ctypes.c_ulong,
+        ctypes.c_ulong,
+        ctypes.c_ulong,
+        ctypes.c_ulong,
+    ]
+    libc.prctl.restype = ctypes.c_int
+    if libc.prctl(PR_SET_DUMPABLE, 0, 0, 0, 0) != 0:
         # The relay owns a connection across the namespace boundary.
         raise Unavailable("could not make the relay non-dumpable")
     signal.signal(signal.SIGINT, signal.SIG_IGN)

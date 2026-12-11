@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { chmodSync, mkdtempSync, rmSync } from 'node:fs'
 import http from 'node:http'
 import { isIP } from 'node:net'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { selectRoute } from './policy.mjs'
 import { ProxyFailure, failureReason, hopHeaders, openTunnel, proxyError, proxyRequest, verifyProxy } from './upstream.mjs'
@@ -102,7 +103,9 @@ export class EgressBroker {
     if (this.#closed || this.#sessions.size >= MAX_SESSIONS) {
       throw new Error('The egress broker cannot accept another session.')
     }
-    this.#directory ??= mkdtempSync('/tmp/orca-egress-')
+    const baseTmp = tmpdir()
+    const socketBase = join(baseTmp, 'orca-egress-XXXXXX', 'cli-9999.sock').length <= 96 ? baseTmp : '/tmp'
+    this.#directory ??= mkdtempSync(join(socketBase, 'orca-egress-'))
     const id = `cli-${++this.#nextSession}`
     const bindingId = randomUUID()
     const path = join(this.#directory, `${id}.sock`)
@@ -315,17 +318,28 @@ export class EgressBroker {
       headers: { ...hopHeaders(request.headers), host: target.host, connection: 'close' },
     })
     outgoing.once('error', fail)
-    const deadline = setTimeout(() => fail(new ProxyFailure('proxy-timeout')),
-      this.#probeTimeoutMs)
+    const deadline = setTimeout(() => {
+      close()
+      if (!response.headersSent && !response.destroyed) {
+        response.writeHead(504, { connection: 'close', 'content-type': 'text/plain' })
+        response.end('Upstream HTTP response timed out.\n')
+      } else {
+        response.destroy()
+      }
+      if (!route.check) void this.#check(route)
+    }, this.#probeTimeoutMs)
     deadline.unref()
     outgoing.once('close', () => clearTimeout(deadline))
     outgoing.once('response', (incoming) => {
       clearTimeout(deadline)
       incoming.once('error', fail)
-      if (incoming.statusCode === 407 || [502, 503, 504].includes(incoming.statusCode)) {
+      if (incoming.statusCode === 407) {
         fail(proxyError(incoming.statusCode))
         incoming.destroy()
         return
+      }
+      if ([502, 503, 504].includes(incoming.statusCode) && !route.check) {
+        void this.#check(route)
       }
       response.writeHead(incoming.statusCode, { ...hopHeaders(incoming.headers), connection: 'close' })
       incoming.pipe(response)

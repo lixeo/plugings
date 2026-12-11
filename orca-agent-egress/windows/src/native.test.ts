@@ -1,11 +1,14 @@
 import { execFile } from 'node:child_process'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import http from 'node:http'
 import { tmpdir } from 'node:os'
-import { isAbsolute, join, relative } from 'node:path'
+import { isAbsolute, join, relative, resolve as resolvePath } from 'node:path'
 import { promisify } from 'node:util'
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
 import { startNativeBridge } from './native-bridge'
-import { codexTerminalArgs, launchOverlay, selectedBot } from './native-launcher.mjs'
+import {
+  BRIDGE_DIR, BRIDGE_FILE, codexTerminalArgs, isStructuredSession, launchOverlay, selectedBot, sign
+} from './native-launcher.mjs'
 import { samplePolicy } from './panel.check.ts'
 import { activateWith } from './worker'
 
@@ -75,7 +78,10 @@ test('launcher starts a child with its selected environment and refuses when the
     kind: 'allow', env: { HTTPS_PROXY: primary.url }
   }))
   const node = process.execPath
-  const inherited = Object.fromEntries(Object.entries(process.env).filter(([name]) => name.toUpperCase() !== 'HTTPS_PROXY'))
+  const scrubbed = new Set([
+    'HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'NO_PROXY', 'ORCA_CLI_COMMAND', 'ORCA_USER_DATA_PATH'
+  ])
+  const inherited = Object.fromEntries(Object.entries(process.env).filter(([name]) => !scrubbed.has(name.toUpperCase())))
   const env = { ...inherited, ELECTRON_RUN_AS_NODE: '1', ORCA_USER_DATA_PATH: fixture.path,
     ORCA_STRUCTURED_SESSION: '1', ORCA_AGENT_SESSION_ID: 'test-session',
     https_proxy: 'http://old:9999', EGRESS_TEST_VALUE: 'kept' }
@@ -85,12 +91,98 @@ test('launcher starts a child with its selected environment and refuses when the
     const { stdout } = await exec(node, args, { env, timeout: 8_000, windowsHide: true })
     assert.deepEqual(JSON.parse(stdout), [primary.url, process.platform === 'win32' ? primary.url : null, 'kept'])
     bridge.close()
-    await assert.rejects(exec(node, args, { env, timeout: 8_000, windowsHide: true }), /拒绝|ECONNREFUSED|认证失败/)
-    const terminalEnv = { ...env, ORCA_STRUCTURED_SESSION: '' }
+    await assert.rejects(exec(node, args, { env, timeout: 8_000, windowsHide: true }), /未就绪|拒绝|ECONNREFUSED|认证失败/)
+    const terminalEnv = { ...env, ORCA_STRUCTURED_SESSION: '0' }
     const terminal = await exec(node, args, { env: terminalEnv, timeout: 8_000, windowsHide: true })
     assert.deepEqual(JSON.parse(terminal.stdout), [process.platform === 'win32' ? 'http://old:9999' : null, 'http://old:9999', 'kept'])
   } finally {
     bridge.close()
+    await fixture.remove()
+  }
+})
+
+test('protects active bridge descriptors, takes over dead PIDs, and rejects replayed nonces', async () => {
+  const fixture = await tempProfile()
+  const bridge = await startNativeBridge(fixture.path, async () => ({
+    kind: 'allow', env: { HTTPS_PROXY: primary.url }
+  }))
+  const descriptorPath = join(fixture.path, BRIDGE_DIR, BRIDGE_FILE)
+  try {
+    // Active instance cannot be overwritten by another bridge on the same profile.
+    await assert.rejects(
+      startNativeBridge(fixture.path, async () => ({ kind: 'allow', env: {} })),
+      /活跃实例占用/
+    )
+
+    // Replay of the exact same nonce is rejected with 403.
+    const { port, key } = JSON.parse(await readFile(descriptorPath, 'utf8'))
+    const payload = JSON.stringify({ agent: 'codex' })
+    const nonce = 'b'.repeat(48)
+    const mac = sign(key, 'request', nonce, payload)
+    const post = () => new Promise<number>((resolve, reject) => {
+      const req = http.request({
+        hostname: '127.0.0.1', port, path: '/native/route', method: 'POST', agent: false,
+        headers: {
+          'content-type': 'application/json', 'content-length': Buffer.byteLength(payload),
+          'x-egress-nonce': nonce, 'x-egress-mac': mac
+        }
+      }, (res) => { res.resume(); res.once('end', () => resolve(res.statusCode ?? 0)) })
+      req.once('error', reject)
+      req.end(payload)
+    })
+    assert.equal(await post(), 200)
+    assert.equal(await post(), 403)
+
+    // After closing, a stale descriptor pointing to a dead PID / dead port can be taken over.
+    bridge.close()
+    await mkdir(join(fixture.path, BRIDGE_DIR), { recursive: true })
+    await writeFile(descriptorPath, JSON.stringify({
+      version: 1, port, key, pid: 999_999, instanceId: 'dead-instance'
+    }), 'utf8')
+    await assert.rejects(launchOverlay(fixture.path, 'codex'), /桥接服务未就绪或已重启/)
+    const replacement = await startNativeBridge(fixture.path, async () => ({
+      kind: 'allow', env: { HTTPS_PROXY: secondary.url }
+    }))
+    try {
+      assert.equal((await launchOverlay(fixture.path, 'codex')).HTTPS_PROXY, secondary.url)
+    } finally {
+      replacement.close()
+    }
+  } finally {
+    bridge.close()
+    await fixture.remove()
+  }
+})
+
+test('skips bot identity CLI lookup for native Chat when bot rules only target another agent', async () => {
+  const fixture = await tempProfile()
+  const policy = {
+    ...samplePolicy,
+    native: {
+      chatDefault: { exitId: primary.id, mode: 'proxy' },
+      chatRules: [],
+      botDefault: null,
+      botRules: [{ botId: 'bot-ag', exitId: secondary.id, mode: 'proxy' }]
+    }
+  }
+  const host = mockHost({ storage: { 'egress-policy-v1': JSON.stringify({ policy, revision: 1 }) } })
+  const worker = await mountWorker({ default: (api) => activateWith(api, {
+    probe: async (url) => url === primary.url ? primary.expectedIp : secondary.expectedIp,
+    agents: async () => [],
+    bots: async () => [{ id: 'bot-ag', name: 'AG Bot', agent: 'antigravity' }],
+    startBridge: (resolve) => startNativeBridge(fixture.path, resolve)
+  }) }, { host })
+  try {
+    await worker.request('egress.read', { refresh: true })
+    let botLookupCalls = 0
+    const overlay = await launchOverlay(fixture.path, 'codex', async () => {
+      botLookupCalls++
+      return null
+    })
+    assert.equal(overlay.HTTPS_PROXY, primary.url)
+    assert.equal(botLookupCalls, 0)
+  } finally {
+    await worker.deactivate()
     await fixture.remove()
   }
 })
@@ -105,12 +197,18 @@ test('reads only the local Bot which Orca marks as the calling chat', () => {
 
 test('preserves Codex terminal isolation through the configured Node command', async () => {
   const help = async () => 'Options:\n    --no-daemon'
+  const absCodex = resolvePath('/cli/codex.js')
   assert.deepEqual(await codexTerminalArgs('codex.exe', ['hello'], {}, help), ['--no-daemon', 'hello'])
-  assert.deepEqual(await codexTerminalArgs('node.exe', ['/cli/codex.js', 'hello'], {}, help),
-    ['/cli/codex.js', '--no-daemon', 'hello'])
+  assert.deepEqual(await codexTerminalArgs('node.exe', [absCodex, 'hello'], {}, help),
+    [absCodex, '--no-daemon', 'hello'])
+  assert.deepEqual(await codexTerminalArgs('node.exe', ['codex.js', 'hello'], {}, help), ['codex.js', 'hello'])
   assert.deepEqual(await codexTerminalArgs('codex', ['hello'], {}, async () => 'old binary'), ['hello'])
   for (const args of [['--remote=ws://localhost:6543'], ['agents'], ['--no-daemon'], ['app-server']]) {
     assert.deepEqual(await codexTerminalArgs('codex', args, {}, help), args)
   }
   assert.deepEqual(await codexTerminalArgs('codex', ['hello'], { ORCA_CODEX_ISOLATE: '0' }, help), ['hello'])
+  assert.equal(isStructuredSession('1'), true)
+  assert.equal(isStructuredSession('0'), false)
+  assert.equal(isStructuredSession('false'), false)
+  assert.equal(isStructuredSession(''), false)
 })

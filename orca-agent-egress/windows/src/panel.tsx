@@ -19,6 +19,7 @@ const probes = atom<{ exit: Exit; health: Health }[]>([])
 const setupAgent = atom<string | null>(null)
 const setupProgram = atom('')
 const setupNode = atom('node')
+const now = atom(Date.now())
 
 const emptyPolicy: Policy = {
   exits: [], defaultRule: { exitId: '', mode: 'proxy' }, rules: [], native: EMPTY_NATIVE_RULES
@@ -71,12 +72,26 @@ function refresh(check = true) {
     const result = await plugin.request('egress.read', { refresh: check })
     if (!read(applied) && !result.policy) set(tab, 'exits')
     set(applied, result)
-    if (!keepDraft) loadEditor(result)
+    set(now, Date.now())
+    if (!keepDraft && !hasChanges()) loadEditor(result)
   })
 }
 
-export function setup() {
-  void refresh()
+export function setup(context?: { subscriptions?: { push: (item: { dispose: () => void }) => void } }) {
+  let active = true
+  const timer = setInterval(() => { if (active) set(now, Date.now()) }, 5_000)
+  timer.unref?.()
+  context?.subscriptions?.push({ dispose: () => { active = false; clearInterval(timer) } })
+  void refresh(false).then(() => {
+    if (!active) return
+    void plugin.request('egress.read', { refresh: true }).then((result) => {
+      if (!active) return
+      const keepDraft = hasChanges()
+      set(applied, result)
+      set(now, Date.now())
+      if (!keepDraft) loadEditor(result)
+    }).catch(() => {})
+  })
 }
 
 function changePolicy(change: (policy: Policy) => Policy) {
@@ -108,8 +123,14 @@ function showCheck(exit: Exit, live: Snapshot) {
   const manual = read(probes).find((item) => sameEndpoint(exit, item.exit))
   const saved = live.policy?.exits.find((item) => sameEndpoint(exit, item))
   const observed = manual?.health ?? (saved && live.health.find(({ id }) => id === exit.id)?.check)
-  if (observed?.status === 'verified' && observed.checkedAt !== null && Date.now() - observed.checkedAt >= 45_000) {
-    return { ...observed, status: 'stale' as const }
+  const currentTime = read(now)
+  if (observed?.checkedAt !== null && observed?.checkedAt !== undefined) {
+    if (observed.status === 'verified' && currentTime - observed.checkedAt >= 45_000) {
+      return { ...observed, status: 'stale' as const }
+    }
+    if (observed.status === 'unavailable' && currentTime - observed.checkedAt >= 5_000) {
+      return { ...observed, status: 'stale' as const }
+    }
   }
   return observed ?? { status: 'pending', observedIp: null, checkedAt: null } as const
 }
@@ -206,6 +227,11 @@ function replaceDefault(scope: Scope, rule: Assignment | null) {
   })
 }
 
+function quoteLauncherPath(path: string, windows: boolean): string {
+  if (windows) return '"' + path.replace(/[`"$]/g, '`$&') + '"'
+  return '"' + path.replace(/[\\"`$]/g, '\\$&') + '"'
+}
+
 function NativeSetup({ live, disabled }: { live: Snapshot; disabled: boolean }) {
   if (!live.native.launcher) return <Callout tone="warning" icon="info">
     {live.native.error || '启动器服务在当前 Orca 主机不可用。'}
@@ -217,7 +243,7 @@ function NativeSetup({ live, disabled }: { live: Snapshot; disabled: boolean }) 
     (!live.native.windows || !/\s/.test(node))
   const nodeArgument = /\s/.test(node) ? '"' + node + '"' : node
   const command = AGENT_ID.test(agent) && canUseNode && program
-    ? nodeArgument + ' "' + live.native.launcher + '" --agent ' + agent + ' -- ' + program
+    ? nodeArgument + ' ' + quoteLauncherPath(live.native.launcher, live.native.windows) + ' --agent ' + agent + ' -- ' + program
     : ''
   return <Collapsible title="接入原生启动器" defaultOpen={!live.native.providersSeen.length}>
     <Stack gap="sm">

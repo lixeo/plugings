@@ -1,7 +1,11 @@
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
+import { BRIDGE_DIR, BRIDGE_FILE } from './native-launcher.mjs'
 import { samplePolicy, sampleSnapshot } from './panel.check.ts'
-import { health, parsePolicy } from './policy'
-import { activateWith } from './worker'
+import { FAILURE_LIFETIME, health, parsePolicy } from './policy'
+import activateDefault, { activateWith, deactivate, isTestEnvironment } from './worker'
 
 const marker = 'HTTP_PROXY'
 const ipByRoute = Object.fromEntries(samplePolicy.exits.map(({ url, expectedIp }) => [url, expectedIp]))
@@ -96,11 +100,18 @@ test('loads legacy terminal rules and applies named overrides for new launches',
     assert.equal(initial.revision, 1)
     assert.deepEqual(initial.policy, samplePolicy)
     const defaults = await worker.hooks.fire('agent.launch.before', launch('unlisted'))
-    const codex = await worker.hooks.fire('agent.launch.before', launch('CoDeX', { http_proxy: 'http://old:99' }))
+    const codex = await worker.hooks.fire('agent.launch.before', launch('CoDeX', { http_proxy: 'http://old:99', Http_Proxy: 'http://older:88' }))
     if (defaults.kind !== 'continue' || codex.kind !== 'continue') throw new Error('healthy route refused')
     assert.equal(defaults.event.env[marker], undefined)
-    for (const key of ['HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'http_proxy', 'https_proxy', 'all_proxy']) {
+    const expectedProxyKeys = process.platform === 'win32'
+      ? ['HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY']
+      : ['HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'http_proxy', 'https_proxy', 'all_proxy']
+    for (const key of expectedProxyKeys) {
       assert.equal(codex.event.env[key], samplePolicy.exits[1].url)
+    }
+    assert.equal(codex.event.env.Http_Proxy, undefined)
+    if (process.platform === 'win32') {
+      assert.equal(codex.event.env.http_proxy, undefined)
     }
     assert.equal(codex.event.env.NO_PROXY, 'localhost,127.0.0.1,::1')
 
@@ -164,6 +175,8 @@ test('rejects invalid replacements and detects expired exit checks', () => {
     ...samplePolicy, exits: [{ ...samplePolicy.exits[0], url: 'http://user:password@127.0.0.1:7890' }, samplePolicy.exits[1]]
   }), /代理地址/)
   assert.equal(health(samplePolicy.exits[0], { ip: '192.0.2.10', time: 1 }, 45_001).status, 'stale')
+  assert.equal(health(samplePolicy.exits[0], { ip: null, time: 1 }, 2_000).status, 'unavailable')
+  assert.equal(health(samplePolicy.exits[0], { ip: null, time: 1 }, 1 + FAILURE_LIFETIME).status, 'stale')
 })
 
 test('denies operations if a previously saved policy cannot be read', async () => {
@@ -176,5 +189,34 @@ test('denies operations if a previously saved policy cannot be read', async () =
     assert.match((await worker.request('egress.read', { refresh: false })).error ?? '', /无法读取/)
   } finally {
     await worker.deactivate()
+  }
+})
+
+test('default activate never overwrites host native-bridge.json in test environments', async () => {
+  const fakeHostProfile = await mkdtemp(join(tmpdir(), 'orca-egress-host-guard-'))
+  const bridgeDir = join(fakeHostProfile, BRIDGE_DIR)
+  const descriptorPath = join(bridgeDir, BRIDGE_FILE)
+  const sentinel = JSON.stringify({ version: 1, port: 49999, key: 'a'.repeat(64), pid: 999999, instanceId: 'host-sentinel' })
+  await mkdir(bridgeDir, { recursive: true })
+  await writeFile(descriptorPath, sentinel, 'utf8')
+  const prevProfile = process.env.ORCA_USER_DATA_PATH
+  const prevTestFlag = process.env.ORCA_PLUGIN_TEST
+  const prevOverride = process.env.ORCA_EGRESS_BRIDGE_DIR
+  process.env.ORCA_USER_DATA_PATH = fakeHostProfile
+  process.env.ORCA_PLUGIN_TEST = '1'
+  delete process.env.ORCA_EGRESS_BRIDGE_DIR
+  const worker = await mountWorker({ default: activateDefault, deactivate }, { host: mockHost() })
+  try {
+    assert.equal(isTestEnvironment(), true)
+    assert.equal(await readFile(descriptorPath, 'utf8'), sentinel)
+  } finally {
+    await worker.deactivate()
+    if (prevProfile === undefined) delete process.env.ORCA_USER_DATA_PATH
+    else process.env.ORCA_USER_DATA_PATH = prevProfile
+    if (prevTestFlag === undefined) delete process.env.ORCA_PLUGIN_TEST
+    else process.env.ORCA_PLUGIN_TEST = prevTestFlag
+    if (prevOverride === undefined) delete process.env.ORCA_EGRESS_BRIDGE_DIR
+    else process.env.ORCA_EGRESS_BRIDGE_DIR = prevOverride
+    await rm(fakeHostProfile, { recursive: true, force: true, maxRetries: 2 })
   }
 })

@@ -1,5 +1,6 @@
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
 import { parsePolicy, selectRoute } from './policy.mjs'
+import { hopHeaders } from './upstream.mjs'
 import * as worker from './worker.mjs'
 
 const policy = {
@@ -76,4 +77,14 @@ test('a remote workspace is refused before the runtime is used', async () => {
   } finally {
     await mounted.deactivate()
   }
+})
+
+test('hopHeaders strips array connection headers and mixed-case hop-by-hop keys', () => {
+  const cleaned = hopHeaders({
+    Connection: ['keep-alive', 'X-Custom-Hop'],
+    'X-Custom-Hop': 'drop',
+    'Proxy-Authorization': 'secret',
+    'Content-Type': 'application/json',
+  })
+  assert.deepEqual(cleaned, { 'Content-Type': 'application/json' })
 })

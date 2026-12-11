@@ -5,6 +5,7 @@ import {
 } from './protocol'
 
 export const SAMPLE_LIFETIME = 45_000
+export const FAILURE_LIFETIME = 5_000
 export type Sample = { ip: string | null; time: number }
 
 function object(value: unknown): Record<string, unknown> {
@@ -109,8 +110,9 @@ export function effectiveRule(policy: Policy, agent: string): Assignment {
 }
 
 export function effectiveNativeRule(native: NativeRules, { agent, botId }: NativeTarget): Assignment | null {
+  const normalizedAgent = agent.trim().toLowerCase()
   const botRule = botId ? native.botRules.find((rule) => rule.botId === botId) ?? native.botDefault : null
-  return botRule ?? native.chatRules.find((rule) => rule.agent === agent) ?? native.chatDefault
+  return botRule ?? native.chatRules.find((rule) => rule.agent === normalizedAgent) ?? native.chatDefault
 }
 
 export function activeExitIds({ defaultRule, rules, native }: Policy): Set<string> {
@@ -130,22 +132,32 @@ export function requiredExits(policy: Policy, agent: string | null): Exit[] {
 export function health(exit: Exit, sample: Sample | undefined, now = Date.now()): Health {
   if (!sample) return { status: 'pending', observedIp: null, checkedAt: null }
   const report = { observedIp: sample.ip, checkedAt: sample.time }
-  if (!sample.ip) return { ...report, status: 'unavailable' }
+  if (!sample.ip) {
+    if (now < sample.time || now - sample.time >= FAILURE_LIFETIME) return { ...report, status: 'stale' }
+    return { ...report, status: 'unavailable' }
+  }
   if (now < sample.time || now - sample.time >= SAMPLE_LIFETIME) return { ...report, status: 'stale' }
   return { ...report, status: exit.expectedIp && exit.expectedIp !== sample.ip ? 'mismatch' : 'verified' }
 }
 
+const MANAGED_PROXY_KEYS = new Set(['HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'NO_PROXY', 'NODE_USE_ENV_PROXY'])
+
 export function launchEnvironment(env: Record<string, string>, agent: string, proxy?: string) {
-  const next = { ...env }
+  const next: Record<string, string> = {}
+  for (const [key, value] of Object.entries(env)) {
+    if (proxy && MANAGED_PROXY_KEYS.has(key.toUpperCase())) continue
+    next[key] = value
+  }
   if (proxy) {
-    // Match clients that read either spelling. Keep loopback listeners reachable.
+    // Keep loopback listeners reachable. On Windows, env keys are case-insensitive so avoid duplicate-case entries.
     const noProxy = 'localhost,127.0.0.1,::1'
+    const includeLowercase = process.platform !== 'win32'
     for (const key of ['HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY'] as const) {
       next[key] = proxy
-      next[key.toLowerCase()] = proxy
+      if (includeLowercase) next[key.toLowerCase()] = proxy
     }
     next.NO_PROXY = noProxy
-    next.no_proxy = noProxy
+    if (includeLowercase) next.no_proxy = noProxy
     next.NODE_USE_ENV_PROXY = '1'
   }
   if (process.platform === 'win32' && agent.trim().toLowerCase() === 'dsh') {

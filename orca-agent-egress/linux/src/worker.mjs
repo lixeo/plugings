@@ -9,6 +9,7 @@ const PYTHON = '/usr/bin/python3'
 const runFile = promisify(execFile)
 const supportedHost = process.platform === 'linux' && process.arch === 'x64'
 const EGRESS_PROTOCOL = 1
+const MAX_PENDING_REQUESTS = 256
 const UUID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i
 const settingPath = (value) => typeof value === 'string' && isAbsolute(value) &&
   !value.startsWith('//') && !/[\u0000-\u001f\u007f]/.test(value)
@@ -188,17 +189,23 @@ export default function activate(orca) {
     if (config.strict === false) return { kind: 'disabled' }
     if (config.error) return deny(event.agent, config.error)
     if (!config.runtimePath) return deny(event.agent, 'Configure the Linux launcher in plugin settings.')
-    if (!supportedHost || !isAgentId(event.agent)) {
+    if (!isAgentId(event.agent)) {
       return deny(event.agent, 'This launch has no supported local Linux execution context.')
     }
     let workspace
     try {
       if (structured) {
+        if (!supportedHost) {
+          return deny(event.agent, 'This launch has no supported local Linux execution context.')
+        }
         workspace = await structuredWorkspace(event)
       } else if (event.workspaceId && typeof event.command === 'string' && event.command) {
         const { workspaces } = await orca.host.call('workspace.list')
         const row = workspaces.find(({ id }) => id === event.workspaceId)
         if (row && [null, 'local'].includes(row.hostId) && settingPath(row.path)) {
+          if (!supportedHost) {
+            return deny(event.agent, 'This launch has no supported local Linux execution context.')
+          }
           workspace = await realpath(row.path)
         }
       }
@@ -206,6 +213,9 @@ export default function activate(orca) {
       return deny(event.agent, 'Orca could not establish the local workspace.')
     }
     if (!workspace) return deny(event.agent, 'The plugin cannot isolate this execution host or directory.')
+    if (!supportedHost) {
+      return deny(event.agent, 'This launch has no supported local Linux execution context.')
+    }
     if (stale()) return retry()
 
     let launcher
@@ -258,6 +268,9 @@ export default function activate(orca) {
         return deny(event.agent, 'The preparation request was already used with different launch settings.')
       }
       return current.result
+    }
+    if (requests.size >= MAX_PENDING_REQUESTS) {
+      return deny(event.agent, 'Too many concurrent egress preparation requests.')
     }
     const entry = { key, generation: revision }
     const forget = () => {

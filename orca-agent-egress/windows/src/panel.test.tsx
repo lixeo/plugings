@@ -91,3 +91,19 @@ test('generates a Command usable in both native Chat and a PowerShell terminal',
     await view.unmount()
   }
 })
+
+test('escapes PowerShell special characters in launcher path', async () => {
+  const windows = { ...sampleSnapshot.native, windows: true, launcher: 'C:\\Users\\dev$1\\launcher.mjs' }
+  const view = await mount(panel, { host: mockHost({
+    requests: { 'egress.read': { ...sampleSnapshot, native: windows } }
+  }) })
+  try {
+    await view.select({ label: '代理出口配置' }, 'chat')
+    await view.type({ label: '原 Agent 命令' }, 'codex.exe')
+    assert.equal(view.valueOf({ label: '接入命令' }),
+      'node "C:\\Users\\dev`$1\\launcher.mjs" --agent codex -- codex.exe')
+    assert.deepEqual(view.errors, [])
+  } finally {
+    await view.unmount()
+  }
+})

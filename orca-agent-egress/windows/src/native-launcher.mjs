@@ -43,14 +43,27 @@ async function currentBot() {
   const { stdout } = await exec(executable, ['bot', 'list', '--environment=local', '--json'], {
     windowsHide: true, timeout: 6_000, maxBuffer: 2_000_000
   }).catch(() => { throw new Error('Orca Bot 身份查询失败或超时') })
-  return selectedBot(JSON.parse(stdout))
+  let parsed
+  try {
+    parsed = JSON.parse(stdout)
+  } catch {
+    throw new Error('Orca Bot 身份查询返回了无效数据')
+  }
+  return selectedBot(parsed)
 }
 
 async function routeRequest(profile, target) {
   const filename = join(profile, BRIDGE_DIR, BRIDGE_FILE)
-  const { key, port, version } = JSON.parse(await readFile(filename, 'utf8').catch(() => {
+  const raw = await readFile(filename, 'utf8').catch(() => {
     throw new Error('代理出口插件启动器服务未就绪，请检查插件状态')
-  }))
+  })
+  let descriptor
+  try {
+    descriptor = JSON.parse(raw)
+  } catch {
+    throw new Error('代理出口插件启动器配置已损坏，请重启「代理出口」插件')
+  }
+  const { key, port, version } = descriptor ?? {}
   if (version !== 1 || !Number.isInteger(port) || port < 1 || port > 65_535 ||
       typeof key !== 'string' || !/^[a-f0-9]{64}$/.test(key)) {
     throw new Error('代理出口插件启动器版本不匹配，请刷新插件')
@@ -86,7 +99,14 @@ async function routeRequest(profile, target) {
       })
     })
     const timer = setTimeout(() => request.destroy(new Error('代理出口规则查询超时')), 4_000)
-    request.once('error', reject)
+    request.once('error', (error) => {
+      const code = error && typeof error === 'object' ? error.code : undefined
+      if (code === 'ECONNREFUSED' || code === 'ECONNRESET') {
+        reject(new Error('代理出口插件桥接服务未就绪或已重启，请检查/重启 Orca「代理出口」插件 (' + code + ')'))
+        return
+      }
+      reject(error)
+    })
     request.once('close', () => clearTimeout(timer))
     request.end(body)
   })
@@ -119,9 +139,14 @@ async function readHelp(executable, args, env) {
   return stdout
 }
 
+export function isStructuredSession(value) {
+  return typeof value === 'string' && !['', '0', 'false'].includes(value.trim().toLowerCase())
+}
+
 export async function codexTerminalArgs(executable, args, env, help = readHelp) {
   // Orca adds this when it sees Codex directly. The configured Node command hides that executable.
-  const entry = /^node(?:\.exe)?$/i.test(basename(executable)) && /^codex\.js$/i.test(basename(args[0] ?? ''))
+  const entry = /^node(?:\.exe)?$/i.test(basename(executable)) &&
+    typeof args[0] === 'string' && isAbsolute(args[0]) && /^codex\.js$/i.test(basename(args[0]))
     ? [args[0]] : []
   const direct = /^codex(?:\.exe)?$/i.test(basename(executable))
   if ((!direct && !entry.length) || env.ORCA_CODEX_ISOLATE === '0' ||
@@ -138,9 +163,12 @@ async function main(args) {
       separator !== '--' || !executable) {
     throw new Error('usage: node launcher.mjs --agent <agent-id> -- <agent-program> [args]')
   }
+  if (process.platform === 'win32' && /\.(?:cmd|bat)$/i.test(executable)) {
+    throw new Error('Windows 下原 Agent 命令不支持 .cmd/.bat 包装脚本，请直接使用 .exe 或 node.exe 加脚本路径')
+  }
   let env = process.env
   let agentArgs = forwarded
-  if (process.env.ORCA_STRUCTURED_SESSION) {
+  if (isStructuredSession(process.env.ORCA_STRUCTURED_SESSION)) {
     const profile = process.env.ORCA_USER_DATA_PATH
     if (!profile || !isAbsolute(profile) || !process.env.ORCA_AGENT_SESSION_ID) {
       throw new Error('Orca 原生会话身份或配置目录不可用')

@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { dirname, isAbsolute, join } from 'node:path'
 import { promisify } from 'node:util'
 import type { OrcaWorkerApi } from 'orca/worker'
 import { startNativeBridge } from './native-bridge'
@@ -16,6 +16,7 @@ import {
 
 const POLICY_KEY = 'egress-policy-v1'
 const HOOK_WAIT = 1_200
+const NATIVE_HOOK_WAIT = 2_800
 const CHECK_PERIOD = 20_000
 const STATUS_BAR_TEXT_LIMIT = 64
 const STATUS_BAR_TOOLTIP_LIMIT = 256
@@ -37,8 +38,9 @@ type Dependencies = {
 async function orcaQuery(args: string[]) {
   const name = process.platform === 'win32' ? 'orca.exe' : 'orca'
   const runtime = dirname(process.execPath)
+  const cliOverride = process.env.ORCA_CLI_COMMAND
   const candidates = [
-    process.env.ORCA_CLI_COMMAND,
+    cliOverride && isAbsolute(cliOverride) ? cliOverride : undefined,
     join(runtime, 'resources', 'bin', name),
     join(runtime, '..', 'Resources', 'bin', name)
   ]
@@ -244,10 +246,22 @@ export function activateWith(orca: OrcaWorkerApi, dependencies: Partial<Dependen
     return { proxy: rule.mode === 'proxy' ? policy.exits.find(({ id }) => id === rule.exitId)!.url : undefined }
   }
 
+  function needsBotIdentity(agent: string, native: SavedPolicy['policy']['native']): boolean {
+    if (native.botDefault) return true
+    if (!native.botRules.length) return false
+    if (!roster.length) return true
+    const normalized = agent.trim().toLowerCase()
+    const rosterById = new Map(roster.map((bot) => [bot.id, bot]))
+    return native.botRules.some((rule) => {
+      const bot = rosterById.get(rule.botId)
+      return !bot || bot.agent === normalized
+    })
+  }
+
   function nativeSelection(target: NativeTarget) {
     const policy = saved?.policy
     if (!policy) return null
-    if (target.botId === undefined && (policy.native.botDefault || policy.native.botRules.length)) {
+    if (target.botId === undefined && needsBotIdentity(target.agent, policy.native)) {
       return 'identify-bot' as const
     }
     const rule = effectiveNativeRule(policy.native, target)
@@ -257,7 +271,7 @@ export function activateWith(orca: OrcaWorkerApi, dependencies: Partial<Dependen
   }
 
   async function decideNative(target: NativeTarget): Promise<NativeDecision> {
-    const deadline = Date.now() + HOOK_WAIT
+    const deadline = Date.now() + NATIVE_HOOK_WAIT
     const failed = await loadingError(deadline)
     if (failed) return { kind: 'deny', reason: failed }
     const before = nativeSelection(target)
@@ -275,7 +289,10 @@ export function activateWith(orca: OrcaWorkerApi, dependencies: Partial<Dependen
   const bridgeReady = startBridge?.(decideNative).then((result) => {
     if (stopped) result.close()
     else bridge = result
-  }).catch(() => { bridgeError = '启动器服务不可用。请重新加载插件。' })
+  }).catch((error) => {
+    const detail = error instanceof Error && error.message ? '：' + error.message : ''
+    bridgeError = '启动器服务不可用' + detail
+  })
 
   orca.hooks.on('agent.launch.before', async (event, next) => {
     const decision = await decide(event.agent)
@@ -328,11 +345,28 @@ export function activateWith(orca: OrcaWorkerApi, dependencies: Partial<Dependen
   return () => { stopped = true; clearInterval(timer); bridge?.close() }
 }
 
+export function isTestEnvironment(
+  env: NodeJS.ProcessEnv = process.env,
+  execArgv: readonly string[] = process.execArgv,
+  argv: readonly string[] = process.argv
+): boolean {
+  return Boolean(env.NODE_TEST_CONTEXT) ||
+    env.ORCA_PLUGIN_TEST === '1' ||
+    env.NODE_ENV === 'test' ||
+    execArgv.includes('--test') ||
+    argv.some((arg) => /(?:^|[\\/])(?:orca-test|plugin-test)/i.test(arg))
+}
+
 let stop: (() => void) | undefined
 export default function activate(orca: OrcaWorkerApi) {
-  const profile = process.env.ORCA_USER_DATA_PATH
+  stop?.()
+  const overrideDir = process.env.ORCA_EGRESS_BRIDGE_DIR
+  const profile = overrideDir && isAbsolute(overrideDir)
+    ? overrideDir
+    : (isTestEnvironment() ? undefined : process.env.ORCA_USER_DATA_PATH)
   stop = activateWith(orca, { startBridge: profile ? (resolve) => startNativeBridge(profile, resolve) : undefined })
 }
 export function deactivate() {
   stop?.()
+  stop = undefined
 }

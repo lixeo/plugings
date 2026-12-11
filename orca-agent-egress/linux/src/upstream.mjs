@@ -12,8 +12,16 @@ export class ProxyFailure extends Error {
 }
 
 export function hopHeaders(headers) {
-  const excluded = new Set([...HOP_HEADERS, ...(headers.connection ?? '').split(',').map((name) => name.trim().toLowerCase())])
-  return Object.fromEntries(Object.entries(headers).filter(([name]) => !excluded.has(name)))
+  const connectionValues = Object.entries(headers)
+    .filter(([name]) => name.toLowerCase() === 'connection')
+    .flatMap(([, value]) => (Array.isArray(value) ? value : typeof value === 'string' ? [value] : []))
+  const excluded = new Set([
+    ...HOP_HEADERS,
+    ...connectionValues.join(',').split(',').map((name) => name.trim().toLowerCase()).filter(Boolean),
+  ])
+  return Object.fromEntries(
+    Object.entries(headers).filter(([name]) => !excluded.has(name.toLowerCase())),
+  )
 }
 
 export function proxyError(status) {
