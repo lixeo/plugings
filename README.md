@@ -6,7 +6,7 @@
 
 | 分类 | 目录 | 平台 / 宿主 | 核心能力 | 状态 | 文档入口 |
 | --- | --- | --- | --- | --- | --- |
-| **Orca 插件** | `bots-context-hub/` | Windows / macOS / Linux（Node 24 + Orca ≥ 1.4.246） | 多 Bot 协作 L1+L2+L3 上下文与三层 Skill 治理套件（`local.bots-context-hub` 0.2.0）：零依赖 `node:sqlite` + FTS5 8 工具 Stdio MCP Server、4 标签侧边栏面板（默认只读，干跑预览+人工确认写入）、L1 技能模板与治理手册 | 已验证 | [README](bots-context-hub/README.md) · [L1+L2 手册](bots-context-hub/docs/bots-group-l1-l2-playbook.md) · [实测摘要](bots-context-hub/docs/validation-summary.md) |
+| **Orca 插件** | `bots-context-hub/` | Windows / macOS / Linux（Node 24 + Orca ≥ 1.4.246） | 多 Bot 协作 L1+L2+L3 上下文与三层 Skill 治理套件（`local.bots-context-hub` 0.2.1）：零依赖 `node:sqlite` + FTS5 8 工具 Stdio MCP Server、4 标签侧边栏面板（默认只读，干跑预览+人工确认写入）、L1 技能模板与治理手册 | 已验证 | [README](bots-context-hub/README.md) · [L1+L2 手册](bots-context-hub/docs/bots-group-l1-l2-playbook.md) · [实测摘要](bots-context-hub/docs/validation-summary.md) |
 | **Orca 插件 & 工具集** | `gemini-web-tool/` | Windows x64（Python 3.12 + Orca ≥ 1.4.276） | Orca 声明式插件 `local.gemlatch` 1.8.0 + Gemini 网页/桌面/Task MCP Server & CLI 工具集：GemLatch 队列派单、DPAPI 凭据保护、Tailscale Funnel 限时租期、防重投回执与百余项离线单元测试 | 已验证 | [README](gemini-web-tool/README.md) · [插件手册](gemini-web-tool/orca-plugin/README.zh-CN.md) · [GemLatch 技能](gemini-web-tool/skills/gemlatch/SKILL.md) |
 | **Orca 插件 & 补丁** | `orca-agent-egress/` | Windows / Linux x86-64（Orca） | Agent 出站代理套件：Windows 代理出口插件（`windows/`，`local.at-egress` 0.4.3）、Linux 命名空间隔离插件（`linux/`，`local.agent-egress-control` 0.2.1）与 Orca 1.4.288 Linux 宿主补丁（`host-patch/`） | 维护中 | [总览](orca-agent-egress/README.md) · [Windows](orca-agent-egress/windows/README.md) · [Linux](orca-agent-egress/linux/README.md) · [宿主补丁](orca-agent-egress/host-patch/README.md) |
 | **Orca & DSH Skills** | `pstack/` | Orca / Antigravity / DSH | 34 个工程工作流技能包（`poteto-mode`、`architect`、`tdd`、`interrogate` 等），含 Orca 原版与 DSH 迁移版 | 维护中 | [全部技能](pstack/skills) · [Orca 说明](pstack/skills/poteto-mode/references/orca-runtime.md) · [DSH 迁移说明](pstack/dsh/README.md) |
@@ -18,7 +18,7 @@
 
 ### Bots Context Hub（`bots-context-hub/`）
 
-面向多 Bot / 多运行时协作的完整 **L1 + L2 + L3 上下文与三层 Skill 治理套件（`local.bots-context-hub` v0.2.0）**，基于 **Node.js 24** 原生 `node:sqlite`（WAL + FTS5）与 `node:test`，零第三方依赖、无需构建步骤：
+面向多 Bot / 多运行时协作的完整 **L1 + L2 + L3 上下文与三层 Skill 治理套件（`local.bots-context-hub` v0.2.1）**，基于 **Node.js 24** 原生 `node:sqlite`（WAL + FTS5）与 `node:test`，零第三方依赖、无需构建步骤：
 
 - **L3 Stdio MCP Server（`mcp/server.mjs`）**：提供 **8 个固定顺序工具**——原有 6 个共享上下文工具（`ctx_put`、`ctx_index`、`ctx_get`、`ctx_search`、`ctx_ssot_get`、`ctx_ssot_patch`）与 v0.2.0 新增 2 个 Skill 懒加载工具（`skill_search`、`skill_get`，固定列于工具表末尾，支持英文/CJK 混合检索与受路径及 `realpathSync` 边界保护的按需分段读取）；全程执行 64 KiB 整帧预算、UTF-16 代理对安全分页、FTS5 + CJK/符号混合检索与 SSOT 乐观锁。
 - **4 标签侧边栏面板（`src/panel.tsx`）**：保持 `trusted-worker` 架构且 `capabilities: []`（零新增权限），打开与刷新**默认只读**，包含 4 个独立容错标签页：
@@ -90,7 +90,7 @@ python3 pstack/dsh/install.py --check
 
 ```text
 plugings/
-├── bots-context-hub/          # Bots Context Hub v0.2.0 Orca 插件（4 标签面板 + 8 工具 Stdio MCP Server + L1/L2 文档与 Skill）
+├── bots-context-hub/          # Bots Context Hub v0.2.1 Orca 插件（4 标签面板 + 8 工具 Stdio MCP Server + L1/L2 文档与 Skill）
 ├── gemini-web-tool/           # GemLatch 1.8.0 Orca 插件 + Gemini 网页/桌面/Task MCP Server & CLI
 ├── orca-agent-egress/         # Orca Agent 代理出口系列（windows/ 0.4.3、linux/ 0.2.1、host-patch/）
 ├── pstack/                    # 34 个工程工作流技能包（Orca 版 + DSH 迁移版）
