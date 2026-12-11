@@ -1,0 +1,19 @@
+{
+  "manifestVersion": 2,
+  "execution": "declarative",
+  "id": "gemlatch",
+  "name": "GemLatch",
+  "version": "1.8.0",
+  "description": "在本机 Orca 用固定 Agent 连接向 Gemini 官网 Task 派发隔离样例，按原号查回。",
+  "engines": {
+    "orca": ">=1.4.276"
+  },
+  "contributes": {
+    "mcpServers": [
+      {
+        "name": "gemlatch_orca",
+        "command": "gemlatch-prepare-required"
+      }
+    ]
+  }
+}

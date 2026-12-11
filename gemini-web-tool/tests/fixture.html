@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="zh"><meta charset="utf-8"><title>Gemini Web MCP 本地夹具</title>
+<style>
+  input-area-v2, rich-textarea, user-query, model-response, message-content, message-actions {display:block}
+  [role=textbox] {white-space:pre-wrap; border:1px solid; min-height:3em}
+  #send {position:fixed; left:72%; top:53%}
+</style>
+<main>
+  <div class="conversation-container" id="turn"></div>
+  <input-area-v2>
+    <rich-textarea><div contenteditable="true" role="textbox"></div></rich-textarea>
+    <button id="send" class="send-button" aria-label="发送" disabled>发送</button>
+    <button id="stop" aria-label="停止" hidden>停止</button>
+  </input-area-v2>
+</main>
+<script>
+  const editor = document.querySelector('[role=textbox]');
+  const send = document.getElementById('send');
+  const stopButton = document.getElementById('stop');
+  const turn = document.getElementById('turn');
+  const expected = '请计算 137 × 29。\n只输出整数，不要加 "引号"。';
+  editor.addEventListener('input', event => {
+    editor.dataset.trustedInput = String(event.isTrusted);
+    send.disabled = !editor.textContent;
+  });
+  send.addEventListener('click', event => {
+    document.body.dataset.trustedSend = String(event.isTrusted);
+    const question = editor.innerText;
+    send.hidden = true;
+    stopButton.hidden = false;
+    editor.textContent = '';
+    const user = document.createElement('user-query');
+    for (const line of question.split('\n')) {
+      const p = document.createElement('p');
+      p.className = 'query-text-line';
+      p.textContent = line;
+      user.append(p);
+    }
+    const model = document.createElement('model-response');
+    model.innerHTML = '<message-content><div class="markdown"></div></message-content>';
+    const answer = model.querySelector('.markdown');
+    answer.textContent = '39';
+    turn.append(user, model);
+    // A missing Stop control and a long pause can both precede completion.
+    setTimeout(() => { stopButton.hidden = true; }, 350);
+    setTimeout(() => {
+      answer.textContent = question !== expected ? 'INPUT_MISMATCH' :
+        !event.isTrusted ? 'UNTRUSTED_CLICK' : String(137 * 29);
+      const actions = document.createElement('message-actions');
+      actions.innerHTML = '<button aria-label="复制回答">复制</button>';
+      model.append(actions);
+    }, 3200);
+  });
+</script>
+</html>

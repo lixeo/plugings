@@ -7,6 +7,7 @@
 | 分类 | 目录 | 平台 / 宿主 | 核心能力 | 状态 | 文档入口 |
 | --- | --- | --- | --- | --- | --- |
 | **Orca 插件** | `bots-context-hub/` | Windows / macOS / Linux（Node 24 + Orca ≥ 1.4.246） | 多 Bot 协作 L1+L2+L3 上下文与 Token 治理套件：零依赖 `node:sqlite` + FTS5 Stdio MCP Server、只读侧边栏面板、L1 技能模板与治理手册 | 已验证 | [README](bots-context-hub/README.md) · [L1+L2 手册](bots-context-hub/docs/bots-group-l1-l2-playbook.md) · [实测摘要](bots-context-hub/docs/validation-summary.md) |
+| **Orca 插件 & 工具集** | `gemini-web-tool/` | Windows x64（Python 3.12 + Orca ≥ 1.4.276） | Orca 声明式插件 `local.gemlatch` 1.8.0 + Gemini 网页/桌面/Task MCP Server & CLI 工具集：GemLatch 队列派单、DPAPI 凭据保护、Tailscale Funnel 限时租期、防重投回执与 百余项离线单元测试 | 已验证 | [README](gemini-web-tool/README.md) · [插件手册](gemini-web-tool/orca-plugin/README.zh-CN.md) · [GemLatch 技能](gemini-web-tool/skills/gemlatch/SKILL.md) |
 | **Orca 插件 & 补丁** | `orca-agent-egress/` | Windows / Linux x86-64（Orca） | Agent 出站代理套件：Windows 代理出口插件（`windows/`）、Linux 命名空间隔离插件（`linux/`）与 Orca 1.4.288 Linux 宿主补丁（`host-patch/`） | 维护中 | [总览](orca-agent-egress/README.md) · [Windows](orca-agent-egress/windows/README.md) · [Linux](orca-agent-egress/linux/README.md) · [宿主补丁](orca-agent-egress/host-patch/README.md) |
 | **Orca & DSH Skills** | `pstack/` | Orca / Antigravity / DSH | 34 个工程工作流技能包（`poteto-mode`、`architect`、`tdd`、`interrogate` 等），含 Orca 原版与 DSH 迁移版 | 维护中 | [全部技能](pstack/skills) · [Orca 说明](pstack/skills/poteto-mode/references/orca-runtime.md) · [DSH 迁移说明](pstack/dsh/README.md) |
 | **Windows 网络工具** | `windows-selective-tun/` | Windows | 按程序名走固定 TUN 出口、其余流量直连 Wi-Fi；含 Mihomo 配置、DNS/防火墙脚本、WireGuard 中转示例与验收步骤 | 维护中 | [部署与验收](windows-selective-tun/README.md) · [验收记录](windows-selective-tun/validation.md) |
@@ -24,6 +25,16 @@
 - **L1 + L2 配套模板与文档**：内含通用协作 Skill [bots-group-context-discipline/SKILL.md](bots-context-hub/skills/bots-group-context-discipline/SKILL.md)、[L1+L2 治理手册](bots-context-hub/docs/bots-group-l1-l2-playbook.md) 与 [实测验证摘要](bots-context-hub/docs/validation-summary.md)（跨 Antigravity / Codex / Claude 三运行时 69K 行 Rust 工作区实战群发压缩 97.1%，MCP 固定开销 1,082 tokens）。
 
 详见 [bots-context-hub/README.md](bots-context-hub/README.md)。
+
+### GemLatch & Gemini 本机工具集（`gemini-web-tool/`）
+
+面向 Orca 与本机 Windows 环境的 **GemLatch 声明式插件（`local.gemlatch` 1.8.0）** 与 **Gemini 网页 / 桌面 / Task MCP Server & CLI 工具集**：
+
+- **Orca 声明式插件（`orca-plugin/plugin/`）**：提供命令型 Stdio MCP 服务 `gemlatch_orca`，暴露 `gemlatch_agent_task`（固定 Agent 连接隔离样例派单）与 `gemlatch_task`（1.7.1 兼容入口），配合 `prepare.py` 锁定依赖与 SHA-256 校验。
+- **共享 MCP Server 与 CLI（`server.py`、`gemini_cli.py`）**：支持 `gemlatch_task`、`gemini_native_task`、`gemini_desktop_task`、`gemini_web_ask` 四类能力，具备跨进程锁、防重投回执、Windows DPAPI 凭据加密与 Tailscale Funnel 1–20 分钟限时租期。
+- **配套技能与离线验收**：内含 [gemlatch/SKILL.md](gemini-web-tool/skills/gemlatch/SKILL.md)、[ask-gemini-web/SKILL.md](gemini-web-tool/skills/ask-gemini-web/SKILL.md) 与 [gemlatch-orca/SKILL.md](gemini-web-tool/orca-plugin/skills/gemlatch-orca/SKILL.md)，提供 百余项离线单元测试与 `verify.py` 离线夹具校验。
+
+详见 [gemini-web-tool/README.md](gemini-web-tool/README.md) 与 [gemini-web-tool/orca-plugin/README.zh-CN.md](gemini-web-tool/orca-plugin/README.zh-CN.md)。
 
 ### Agent 代理管理（`orca-agent-egress/`）
 
@@ -75,6 +86,7 @@ python3 pstack/dsh/install.py --check
 ```text
 plugings/
 ├── bots-context-hub/          # Orca 插件 + Stdio MCP Server + L1/L2 协作文档与 Skill
+├── gemini-web-tool/           # GemLatch 1.8.0 Orca 插件 + Gemini 网页/桌面/Task MCP Server & CLI
 ├── orca-agent-egress/         # Orca Agent 代理出口系列（windows/、linux/、host-patch/）
 ├── pstack/                    # 34 个工程工作流技能包（Orca 版 + DSH 迁移版）
 ├── windows-selective-tun/     # Windows 按需 TUN 分流配置与验收工具
@@ -95,7 +107,7 @@ plugings/
 
 ### Orca 插件通用门禁命令
 
-修改任意 Orca 插件目录（以 `<plugin-dir>` 表示，如 `bots-context-hub`、`orca-agent-egress/windows`、`orca-agent-egress/linux`）后，建议在仓库根目录执行完整门禁：
+修改任意 Orca 插件目录（以 `<plugin-dir>` 表示，如 `bots-context-hub`、`gemini-web-tool/orca-plugin/plugin`、`orca-agent-egress/windows`、`orca-agent-egress/linux`）后，建议在仓库根目录执行完整门禁：
 
 ```sh
 orca plugin validate <plugin-dir> --json
@@ -107,4 +119,12 @@ orca plugin check <plugin-dir> --json
 
 ```sh
 node --test --test-timeout=15000 bots-context-hub/mcp/server.test.mjs
+```
+
+对于 `gemini-web-tool`，需同时在 `gemini-web-tool/` 目录下运行 Python 离线单元测试与夹具校验：
+
+```sh
+python -m unittest discover -s tests -p "test_*.py"
+python verify.py desktop-fixture
+python verify.py native-fixture
 ```
