@@ -6,9 +6,9 @@
 
 | 分类 | 目录 | 平台 / 宿主 | 核心能力 | 状态 | 文档入口 |
 | --- | --- | --- | --- | --- | --- |
-| **Orca 插件** | `bots-context-hub/` | Windows / macOS / Linux（Node 24 + Orca ≥ 1.4.246） | 多 Bot 协作 L1+L2+L3 上下文与 Token 治理套件：零依赖 `node:sqlite` + FTS5 Stdio MCP Server、只读侧边栏面板、L1 技能模板与治理手册 | 已验证 | [README](bots-context-hub/README.md) · [L1+L2 手册](bots-context-hub/docs/bots-group-l1-l2-playbook.md) · [实测摘要](bots-context-hub/docs/validation-summary.md) |
-| **Orca 插件 & 工具集** | `gemini-web-tool/` | Windows x64（Python 3.12 + Orca ≥ 1.4.276） | Orca 声明式插件 `local.gemlatch` 1.8.0 + Gemini 网页/桌面/Task MCP Server & CLI 工具集：GemLatch 队列派单、DPAPI 凭据保护、Tailscale Funnel 限时租期、防重投回执与 百余项离线单元测试 | 已验证 | [README](gemini-web-tool/README.md) · [插件手册](gemini-web-tool/orca-plugin/README.zh-CN.md) · [GemLatch 技能](gemini-web-tool/skills/gemlatch/SKILL.md) |
-| **Orca 插件 & 补丁** | `orca-agent-egress/` | Windows / Linux x86-64（Orca） | Agent 出站代理套件：Windows 代理出口插件（`windows/`）、Linux 命名空间隔离插件（`linux/`）与 Orca 1.4.288 Linux 宿主补丁（`host-patch/`） | 维护中 | [总览](orca-agent-egress/README.md) · [Windows](orca-agent-egress/windows/README.md) · [Linux](orca-agent-egress/linux/README.md) · [宿主补丁](orca-agent-egress/host-patch/README.md) |
+| **Orca 插件** | `bots-context-hub/` | Windows / macOS / Linux（Node 24 + Orca ≥ 1.4.246） | 多 Bot 协作 L1+L2+L3 上下文与三层 Skill 治理套件（`local.bots-context-hub` 0.2.0）：零依赖 `node:sqlite` + FTS5 8 工具 Stdio MCP Server、4 标签侧边栏面板（默认只读，干跑预览+人工确认写入）、L1 技能模板与治理手册 | 已验证 | [README](bots-context-hub/README.md) · [L1+L2 手册](bots-context-hub/docs/bots-group-l1-l2-playbook.md) · [实测摘要](bots-context-hub/docs/validation-summary.md) |
+| **Orca 插件 & 工具集** | `gemini-web-tool/` | Windows x64（Python 3.12 + Orca ≥ 1.4.276） | Orca 声明式插件 `local.gemlatch` 1.8.0 + Gemini 网页/桌面/Task MCP Server & CLI 工具集：GemLatch 队列派单、DPAPI 凭据保护、Tailscale Funnel 限时租期、防重投回执与百余项离线单元测试 | 已验证 | [README](gemini-web-tool/README.md) · [插件手册](gemini-web-tool/orca-plugin/README.zh-CN.md) · [GemLatch 技能](gemini-web-tool/skills/gemlatch/SKILL.md) |
+| **Orca 插件 & 补丁** | `orca-agent-egress/` | Windows / Linux x86-64（Orca） | Agent 出站代理套件：Windows 代理出口插件（`windows/`，`local.at-egress` 0.4.3）、Linux 命名空间隔离插件（`linux/`，`local.agent-egress-control` 0.2.1）与 Orca 1.4.288 Linux 宿主补丁（`host-patch/`） | 维护中 | [总览](orca-agent-egress/README.md) · [Windows](orca-agent-egress/windows/README.md) · [Linux](orca-agent-egress/linux/README.md) · [宿主补丁](orca-agent-egress/host-patch/README.md) |
 | **Orca & DSH Skills** | `pstack/` | Orca / Antigravity / DSH | 34 个工程工作流技能包（`poteto-mode`、`architect`、`tdd`、`interrogate` 等），含 Orca 原版与 DSH 迁移版 | 维护中 | [全部技能](pstack/skills) · [Orca 说明](pstack/skills/poteto-mode/references/orca-runtime.md) · [DSH 迁移说明](pstack/dsh/README.md) |
 | **Windows 网络工具** | `windows-selective-tun/` | Windows | 按程序名走固定 TUN 出口、其余流量直连 Wi-Fi；含 Mihomo 配置、DNS/防火墙脚本、WireGuard 中转示例与验收步骤 | 维护中 | [部署与验收](windows-selective-tun/README.md) · [验收记录](windows-selective-tun/validation.md) |
 
@@ -18,11 +18,16 @@
 
 ### Bots Context Hub（`bots-context-hub/`）
 
-面向多 Bot / 多运行时协作的完整 **L1 + L2 + L3 上下文与 Token 治理套件**，基于 **Node.js 24** 原生 `node:sqlite`（WAL + FTS5）与 `node:test`，零第三方依赖、无需构建步骤：
+面向多 Bot / 多运行时协作的完整 **L1 + L2 + L3 上下文与三层 Skill 治理套件（`local.bots-context-hub` v0.2.0）**，基于 **Node.js 24** 原生 `node:sqlite`（WAL + FTS5）与 `node:test`，零第三方依赖、无需构建步骤：
 
-- **L3 Stdio MCP Server（`mcp/server.mjs`）**：提供 `ctx_put`、`ctx_index`、`ctx_get`、`ctx_search`、`ctx_ssot_get`、`ctx_ssot_patch` 六个工具，实现 64 KiB 整帧预算、UTF-16 代理对安全分页、FTS5 + CJK/符号混合检索与 SSOT 乐观锁。
-- **只读侧边栏面板（`src/panel.tsx`）**：`trusted-worker` 架构且 `capabilities: []`，包含 **上下文与 SSOT**、**Token 体检（近 7 天本地日历缓存指标 + 全局 Skills 阈值告警）** 与 **规范与接入（SOUL.md / SKILL.md 合规检查）** 三个标签页。
-- **L1 + L2 配套模板与文档**：内含通用协作 Skill [bots-group-context-discipline/SKILL.md](bots-context-hub/skills/bots-group-context-discipline/SKILL.md)、[L1+L2 治理手册](bots-context-hub/docs/bots-group-l1-l2-playbook.md) 与 [实测验证摘要](bots-context-hub/docs/validation-summary.md)（跨 Antigravity / Codex / Claude 三运行时 69K 行 Rust 工作区实战群发压缩 97.1%，MCP 固定开销 1,082 tokens）。
+- **L3 Stdio MCP Server（`mcp/server.mjs`）**：提供 **8 个固定顺序工具**——原有 6 个共享上下文工具（`ctx_put`、`ctx_index`、`ctx_get`、`ctx_search`、`ctx_ssot_get`、`ctx_ssot_patch`）与 v0.2.0 新增 2 个 Skill 懒加载工具（`skill_search`、`skill_get`，固定列于工具表末尾，支持英文/CJK 混合检索与受路径及 `realpathSync` 边界保护的按需分段读取）；全程执行 64 KiB 整帧预算、UTF-16 代理对安全分页、FTS5 + CJK/符号混合检索与 SSOT 乐观锁。
+- **4 标签侧边栏面板（`src/panel.tsx`）**：保持 `trusted-worker` 架构且 `capabilities: []`（零新增权限），打开与刷新**默认只读**，包含 4 个独立容错标签页：
+  - **Tab 1 · 上下文与 SSOT**：Scope 切换、全库回退、条目分批翻页与章节预览；
+  - **Tab 2 · Token 体检**：近 7 天本地日历 Claude / Codex 用量与缓存指标，检测全局 Skills 数量并支持一键跳转至 Skill 治理；
+  - **Tab 3 · 规范与接入**：`SOUL.md` / `SKILL.md` 合规检查、活跃与遗留 Bot 区分（仅展示接入命令，不自动执行）；
+  - **Tab 4 · Skill 治理（v0.2.0 新增）**：三层 Skill 盘点（Tier 0 全局核心 / Tier 1 Bot 角色受管实目录副本投影 / Tier 2 `~/.orca/skill-vault` 归档与整树指纹校验无损回滚），所有归档、还原、角色投影与事务恢复写操作均强制 **Dry-Run 预览 + 人工确认** 后执行，绝不修改 `bot.json` 或未托管手工技能目录。
+- **跨平台文件系统边界**：Skill 治理写操作要求支持同卷硬链接与独占目录移动的文件系统（当前已在 Windows NTFS 通过系统 PowerShell 完成实测；Linux / macOS 分别使用 `renameat2` / `renamex_np`，原语不可用时失败关闭并保留可核验副本，只读盘点与 MCP 按需加载不受影响）。
+- **L1 + L2 配套模板与文档**：内含通用协作 Skill [bots-group-context-discipline/SKILL.md](bots-context-hub/skills/bots-group-context-discipline/SKILL.md)、[L1+L2 治理手册](bots-context-hub/docs/bots-group-l1-l2-playbook.md) 与 [实测验证摘要](bots-context-hub/docs/validation-summary.md)（v0.1.0 基线跨 Antigravity / Codex / Claude 三运行时 69K 行 Rust 工作区实战群发压缩 97.1%，6 个 `ctx_*` 工具固定开销 1,082 tokens）。
 
 详见 [bots-context-hub/README.md](bots-context-hub/README.md)。
 
@@ -32,7 +37,7 @@
 
 - **Orca 声明式插件（`orca-plugin/plugin/`）**：提供命令型 Stdio MCP 服务 `gemlatch_orca`，暴露 `gemlatch_agent_task`（固定 Agent 连接隔离样例派单）与 `gemlatch_task`（1.7.1 兼容入口），配合 `prepare.py` 锁定依赖与 SHA-256 校验。
 - **共享 MCP Server 与 CLI（`server.py`、`gemini_cli.py`）**：支持 `gemlatch_task`、`gemini_native_task`、`gemini_desktop_task`、`gemini_web_ask` 四类能力，具备跨进程锁、防重投回执、Windows DPAPI 凭据加密与 Tailscale Funnel 1–20 分钟限时租期。
-- **配套技能与离线验收**：内含 [gemlatch/SKILL.md](gemini-web-tool/skills/gemlatch/SKILL.md)、[ask-gemini-web/SKILL.md](gemini-web-tool/skills/ask-gemini-web/SKILL.md) 与 [gemlatch-orca/SKILL.md](gemini-web-tool/orca-plugin/skills/gemlatch-orca/SKILL.md)，提供 百余项离线单元测试与 `verify.py` 离线夹具校验。
+- **配套技能与离线验收**：内含 [gemlatch/SKILL.md](gemini-web-tool/skills/gemlatch/SKILL.md)、[ask-gemini-web/SKILL.md](gemini-web-tool/skills/ask-gemini-web/SKILL.md) 与 [gemlatch-orca/SKILL.md](gemini-web-tool/orca-plugin/skills/gemlatch-orca/SKILL.md)，提供百余项离线单元测试与 `verify.py` 离线夹具校验。
 
 详见 [gemini-web-tool/README.md](gemini-web-tool/README.md) 与 [gemini-web-tool/orca-plugin/README.zh-CN.md](gemini-web-tool/orca-plugin/README.zh-CN.md)。
 
@@ -42,8 +47,8 @@
 
 | 实现 | 适用场景 |
 | --- | --- |
-| [Windows 代理出口](orca-agent-egress/windows/README.md) | 在面板按 Agent 或 Bot 选择出口、检查代理和公网 IP。终端与原生启动器设置进程环境，也可继承系统分流。主机级断流需另配 Windows 网络策略。 |
-| [Linux Agent Egress Control](orca-agent-egress/linux/README.md) | 在 Linux x86-64 上将受管 Agent 放入独立网络命名空间。支持全局代理、按 Agent 覆盖、阻断与健康探测恢复。原生 Chat、Bot、Worker、会话恢复和配对执行可使用 [Orca 1.4.288 宿主补丁](orca-agent-egress/host-patch/README.md)。 |
+| [Windows 代理出口](orca-agent-egress/windows/README.md)（`local.at-egress` 0.4.3） | 在面板按 Agent 或 Bot 选择出口、检查代理和公网 IP。终端与原生启动器设置进程环境，也可继承系统分流。主机级断流需另配 Windows 网络策略。 |
+| [Linux Agent Egress Control](orca-agent-egress/linux/README.md)（`local.agent-egress-control` 0.2.1） | 在 Linux x86-64 上将受管 Agent 放入独立网络命名空间。支持全局代理、按 Agent 覆盖、阻断与健康探测恢复。原生 Chat、Bot、Worker、会话恢复和配对执行可使用 [Orca 1.4.288 宿主补丁](orca-agent-egress/host-patch/README.md)。 |
 
 ---
 
@@ -85,9 +90,9 @@ python3 pstack/dsh/install.py --check
 
 ```text
 plugings/
-├── bots-context-hub/          # Orca 插件 + Stdio MCP Server + L1/L2 协作文档与 Skill
+├── bots-context-hub/          # Bots Context Hub v0.2.0 Orca 插件（4 标签面板 + 8 工具 Stdio MCP Server + L1/L2 文档与 Skill）
 ├── gemini-web-tool/           # GemLatch 1.8.0 Orca 插件 + Gemini 网页/桌面/Task MCP Server & CLI
-├── orca-agent-egress/         # Orca Agent 代理出口系列（windows/、linux/、host-patch/）
+├── orca-agent-egress/         # Orca Agent 代理出口系列（windows/ 0.4.3、linux/ 0.2.1、host-patch/）
 ├── pstack/                    # 34 个工程工作流技能包（Orca 版 + DSH 迁移版）
 ├── windows-selective-tun/     # Windows 按需 TUN 分流配置与验收工具
 ├── .gitignore
