@@ -1,13 +1,46 @@
 # plugings
-插件/SKILL整理
 
-## Orca Skill
+面向 **Orca**、**DeepSeek Harness Desktop（DSH）** 与 **Windows 网络分流** 的开源插件、工程技能包、宿主补丁与工具合集。
 
-### pstack
+## 仓库总览
 
-pstack 是一个包含 34 个技能的 Orca 工程工作流包。主入口 `poteto-mode` 按任务选择工作流程。也可以单独调用 `architect` 讨论接口设计，用 `tdd` 编写回归测试，或用 `interrogate` 审查代码改动。[查看全部技能](pstack/skills)
+| 分类 | 目录 | 平台 / 宿主 | 核心能力 | 状态 | 文档入口 |
+| --- | --- | --- | --- | --- | --- |
+| **Orca 插件** | `bots-context-hub/` | Windows / macOS / Linux（Node 24 + Orca ≥ 1.4.246） | 多 Bot 协作 L1+L2+L3 上下文与 Token 治理套件：零依赖 `node:sqlite` + FTS5 Stdio MCP Server、只读侧边栏面板、L1 技能模板与治理手册 | 已验证 | [README](bots-context-hub/README.md) · [L1+L2 手册](bots-context-hub/docs/bots-group-l1-l2-playbook.md) · [实测摘要](bots-context-hub/docs/validation-summary.md) |
+| **Orca 插件** | `orca-agent-egress/` | Windows（Orca） | 在侧边栏按 Agent 或 Bot 选择代理出口、检测代理连通性与公网 IP；为终端与原生启动器注入进程环境 | 维护中 | [README](orca-agent-egress/README.md) |
+| **Orca 插件** | `orca-agent-egress-linux/` | Linux x86-64（Orca） | 将受管 Agent 隔离到独立网络命名空间，支持全局代理、按 Agent 覆盖、阻断与健康探测恢复 | 维护中 | [README](orca-agent-egress-linux/README.md) · [宿主集成](orca-agent-egress-linux/HOST-INTEGRATION.md) |
+| **Orca & DSH Skills** | `pstack/` | Orca / Antigravity / DSH | 34 个工程工作流技能包（`poteto-mode`、`architect`、`tdd`、`interrogate` 等），含 Orca 原版与 DSH 迁移版 | 维护中 | [全部技能](pstack/skills) · [Orca 说明](pstack/skills/poteto-mode/references/orca-runtime.md) · [DSH 迁移说明](pstack/dsh/README.md) |
+| **Orca 宿主补丁** | `orca-agent-egress-host/` | Linux x86-64（Orca 1.4.288） | 为原生 Chat、Bot、Worker、会话恢复与配对执行接入 Linux Agent Egress Control 命名空间隔离 | 已发布 | [README](orca-agent-egress-host/README.md) |
+| **Windows 网络工具** | `windows-selective-tun/` | Windows | 按程序名走固定 TUN 出口、其余流量直连 Wi-Fi；含 Mihomo 配置、DNS/防火墙脚本、WireGuard 中转示例与验收步骤 | 维护中 | [部署与验收](windows-selective-tun/README.md) · [验收记录](windows-selective-tun/validation.md) |
 
-#### 安装与调用
+---
+
+## Orca 插件
+
+### Bots Context Hub（`bots-context-hub/`）
+
+面向多 Bot / 多运行时协作的完整 **L1 + L2 + L3 上下文与 Token 治理套件**，基于 **Node.js 24** 原生 `node:sqlite`（WAL + FTS5）与 `node:test`，零第三方依赖、无需构建步骤：
+
+- **L3 Stdio MCP Server（`mcp/server.mjs`）**：提供 `ctx_put`、`ctx_index`、`ctx_get`、`ctx_search`、`ctx_ssot_get`、`ctx_ssot_patch` 六个工具，实现 64 KiB 整帧预算、UTF-16 代理对安全分页、FTS5 + CJK/符号混合检索与 SSOT 乐观锁。
+- **只读侧边栏面板（`src/panel.tsx`）**：`trusted-worker` 架构且 `capabilities: []`，包含 **上下文与 SSOT**、**Token 体检（近 7 天本地日历缓存指标 + 全局 Skills 阈值告警）** 与 **规范与接入（SOUL.md / SKILL.md 合规检查）** 三个标签页。
+- **L1 + L2 配套模板与文档**：内含通用协作 Skill [bots-group-context-discipline/SKILL.md](bots-context-hub/skills/bots-group-context-discipline/SKILL.md)、[L1+L2 治理手册](bots-context-hub/docs/bots-group-l1-l2-playbook.md) 与 [实测验证摘要](bots-context-hub/docs/validation-summary.md)（跨 Antigravity / Codex / Claude 三运行时 69K 行 Rust 工作区实战群发压缩 97.1%，MCP 固定开销 1,082 tokens）。
+
+详见 [bots-context-hub/README.md](bots-context-hub/README.md)。
+
+### Agent 代理管理
+
+| 实现 | 适用场景 |
+| --- | --- |
+| [Windows 代理出口](orca-agent-egress/README.md) | 在面板按 Agent 或 Bot 选择出口、检查代理和公网 IP。终端与原生启动器设置进程环境，也可继承系统分流。主机级断流需另配 Windows 网络策略。 |
+| [Linux Agent Egress Control](orca-agent-egress-linux/README.md) | 在 Linux x86-64 上将受管 Agent 放入独立网络命名空间。支持全局代理、按 Agent 覆盖、阻断与健康探测恢复。原生 Chat、Bot、Worker、会话恢复和配对执行可使用 [Orca 1.4.288 宿主补丁](orca-agent-egress-host/README.md)。 |
+
+---
+
+## Orca & DSH Skills
+
+### pstack（Orca 版）
+
+`pstack` 是一个包含 34 个技能的工程工作流包。主入口 `poteto-mode` 按任务选择工作流程，也可以单独调用 `architect` 讨论接口设计，用 `tdd` 编写回归测试，或用 `interrogate` 审查代码改动。[查看全部技能](pstack/skills)
 
 将 `pstack/skills/` 下的 34 个技能目录复制到 `~/.agents/skills/`，保留各目录的名称和同级关系。安装后，主入口位于 `~/.agents/skills/poteto-mode/SKILL.md`。使用 Antigravity 时，可在 `~/.gemini/config/skills/` 下为这些技能目录建立同名链接。
 
@@ -15,11 +48,9 @@ pstack 是一个包含 34 个技能的 Orca 工程工作流包。主入口 `pote
 
 本包移植自 Lauren Tan 的 pstack 0.9.0，保留上游 MIT 许可证。[上游源码](https://github.com/poteto/plugins/tree/74dd2291e8e37b12fd6dc49b2acbd655c6bdaf12/pstack) · [许可证](pstack/LICENSE)
 
-## DeepSeek Harness Desktop Skill
+### pstack（DeepSeek Harness Desktop 迁移版）
 
-### pstack DSH 迁移版
-
-保留上述 Orca 版本，另提供 34 个技能的 DSH 适配版。它将子代理、模型选择、任务续跑和文件工具映射到 DSH，并保留原有显式调用策略与 MIT 许可证。安装目录为 `${DSH_HOME}/skills/`，不是 Desktop 应用安装目录或 profile 目录。
+保留上述 Orca 版本，另提供 34 个技能的 DSH 适配版。它将子代理、模型选择、任务续跑和文件工具映射到 DSH，并保留原有显式调用策略与 MIT 许可证。安装目录为 `${DSH_HOME}/skills/`（而非 Desktop 应用安装目录或 profile 目录）：
 
 ```bash
 python3 pstack/dsh/build.py
@@ -27,19 +58,55 @@ python3 pstack/dsh/install.py
 python3 pstack/dsh/install.py --check
 ```
 
-请在 Desktop 提供的终端环境中执行，或明确设置当前 Desktop 使用的 `DSH_HOME`。独立终端未设置该变量时使用 `~/.dsh`，不一定是 Desktop 的数据目录。使用方式、验证与宿主差异见 [DSH 迁移说明](pstack/dsh/README.md)。
+请在 Desktop 提供的终端环境中执行，或明确设置当前 Desktop 使用的 `DSH_HOME`（未设置时默认 `~/.dsh`）。使用方式、验证与宿主差异见 [DSH 迁移说明](pstack/dsh/README.md)。
 
-## Orca 插件
+---
 
-### Agent 代理管理
+## Windows 网络工具
 
-| 实现 | 适用场景 |
-| --- | --- |
-| [Windows 代理出口](orca-agent-egress/README.md) | 在面板按 Agent 或 Bot 选择出口、检查代理和公网 IP。终端与原生启动器设置进程环境，也可继承系统分流。主机级断流需另配 Windows 网络策略。 |
-| [Linux Agent Egress Control](orca-agent-egress-linux/README.md) | 在 Linux x86-64 上将受管 Agent 放入独立网络命名空间。支持全局代理、按 Agent 覆盖、阻断与健康探测恢复。原生 Chat、Bot、worker、会话恢复和配对执行可使用 [Orca 1.4.288 宿主补丁](orca-agent-egress-host/README.md)。 |
+### 按需 TUN 分流（`windows-selective-tun/`）
 
-## Windows 网络
+登记的浏览器和 AI 客户端走固定出口，游戏和其他未登记程序默认走 Wi-Fi，有独立账号的客户端可使用第二出口。目录含 Mihomo 配置、Windows DNS 与防火墙工具、WireGuard 中转示例及断链验收步骤。[部署与验收](windows-selective-tun/README.md) · [WireGuard 中转说明](windows-selective-tun/wireguard.md)
 
-### 按需 TUN 分流
+---
 
-登记的浏览器和 AI 使用固定出口，游戏和其他未登记程序默认走 Wi-Fi。有独立账号的客户端可使用第二出口。目录含 Mihomo 配置、Windows DNS 与防火墙工具、WireGuard 中转示例及断链验收步骤。[部署与验收](windows-selective-tun/README.md)
+## 仓库目录结构
+
+```text
+plugings/
+├── bots-context-hub/          # Orca 插件 + Stdio MCP Server + L1/L2 协作文档与 Skill
+├── orca-agent-egress/         # Orca Windows 代理出口管理插件
+├── orca-agent-egress-linux/   # Orca Linux 命名空间代理隔离插件
+├── orca-agent-egress-host/    # Orca 1.4.288 Linux 宿主补丁
+├── pstack/                    # 34 个工程工作流技能包（Orca 版 + DSH 迁移版）
+├── windows-selective-tun/     # Windows 按需 TUN 分流配置与验收工具
+├── .gitignore
+└── README.md
+```
+
+---
+
+## 仓库规范与门禁校验
+
+### 公开仓库脱敏原则
+
+本仓库为公开仓库，提交任何代码、文档、示例配置或测试数据时必须遵守：
+
+1. **禁止硬编码本机用户路径**：统一使用 `~/.orca/...`、`~/.agents/...` 或 `<repo-path>` 等占位符，不出现个人用户名或绝对盘符路径。
+2. **禁止提交私密凭证与运行态产物**：严禁包含 API Key、Token、私钥、私人账号/Bot 标识，以及 `.orca/`、`node_modules/`、`*.sqlite*`、`*.log` 等本地生成物。
+
+### Orca 插件通用门禁命令
+
+修改任意 Orca 插件目录（以 `<plugin-dir>` 表示，如 `bots-context-hub`、`orca-agent-egress`、`orca-agent-egress-linux`）后，建议在仓库根目录执行完整门禁：
+
+```sh
+orca plugin validate <plugin-dir> --json
+orca plugin test <plugin-dir> --json
+orca plugin check <plugin-dir> --json
+```
+
+对于 `bots-context-hub`，需同时运行 Node 24 原生 MCP 测试套件：
+
+```sh
+node --test --test-timeout=15000 bots-context-hub/mcp/server.test.mjs
+```
