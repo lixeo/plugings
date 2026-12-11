@@ -78,10 +78,12 @@ test('launcher starts a child with its selected environment and refuses when the
     kind: 'allow', env: { HTTPS_PROXY: primary.url }
   }))
   const node = process.execPath
-  const scrubbed = new Set([
-    'HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'NO_PROXY', 'ORCA_CLI_COMMAND', 'ORCA_USER_DATA_PATH'
+  const allowedEnvKeys = new Set([
+    'SYSTEMROOT', 'WINDIR', 'PATH', 'PATHEXT', 'COMSPEC', 'TEMP', 'TMP', 'LOCALAPPDATA', 'HOME', 'USERPROFILE'
   ])
-  const inherited = Object.fromEntries(Object.entries(process.env).filter(([name]) => !scrubbed.has(name.toUpperCase())))
+  const inherited = Object.fromEntries(
+    Object.entries(process.env).filter(([name]) => allowedEnvKeys.has(name.toUpperCase()))
+  )
   const env = { ...inherited, ELECTRON_RUN_AS_NODE: '1', ORCA_USER_DATA_PATH: fixture.path,
     ORCA_STRUCTURED_SESSION: '1', ORCA_AGENT_SESSION_ID: 'test-session',
     https_proxy: 'http://old:9999', EGRESS_TEST_VALUE: 'kept' }
@@ -101,11 +103,11 @@ test('launcher starts a child with its selected environment and refuses when the
   }
 })
 
-test('protects active bridge descriptors, takes over dead PIDs, and rejects replayed nonces', async () => {
+test('protects active bridge descriptors, takes over dead PIDs/unrelated ports, enforces nonce 429 and orderly 413', async () => {
   const fixture = await tempProfile()
   const bridge = await startNativeBridge(fixture.path, async () => ({
     kind: 'allow', env: { HTTPS_PROXY: primary.url }
-  }))
+  }), { maxNonces: 2 })
   const descriptorPath = join(fixture.path, BRIDGE_DIR, BRIDGE_FILE)
   try {
     // Active instance cannot be overwritten by another bridge on the same profile.
@@ -114,24 +116,39 @@ test('protects active bridge descriptors, takes over dead PIDs, and rejects repl
       /活跃实例占用/
     )
 
-    // Replay of the exact same nonce is rejected with 403.
+    // Nonce saturation returns 429 without evicting valid in-window nonces, and replay returns 403.
     const { port, key } = JSON.parse(await readFile(descriptorPath, 'utf8'))
-    const payload = JSON.stringify({ agent: 'codex' })
-    const nonce = 'b'.repeat(48)
-    const mac = sign(key, 'request', nonce, payload)
-    const post = () => new Promise<number>((resolve, reject) => {
+    const post = (nonce: string, payload: string) => new Promise<{ status: number; body: string }>((resolve, reject) => {
+      const mac = sign(key, 'request', nonce, payload)
       const req = http.request({
         hostname: '127.0.0.1', port, path: '/native/route', method: 'POST', agent: false,
         headers: {
           'content-type': 'application/json', 'content-length': Buffer.byteLength(payload),
           'x-egress-nonce': nonce, 'x-egress-mac': mac
         }
-      }, (res) => { res.resume(); res.once('end', () => resolve(res.statusCode ?? 0)) })
+      }, (res) => {
+        let data = ''
+        res.setEncoding('utf8')
+        res.on('data', (chunk) => { data += chunk })
+        res.once('end', () => resolve({ status: res.statusCode ?? 0, body: data }))
+      })
       req.once('error', reject)
       req.end(payload)
     })
-    assert.equal(await post(), 200)
-    assert.equal(await post(), 403)
+    const validPayload = JSON.stringify({ agent: 'codex' })
+    const nonce1 = 'a'.repeat(48)
+    const nonce2 = 'b'.repeat(48)
+    const nonce3 = 'c'.repeat(48)
+    assert.equal((await post(nonce1, validPayload)).status, 200)
+    assert.equal((await post(nonce2, validPayload)).status, 200)
+    assert.equal((await post(nonce3, validPayload)).status, 429)
+    // nonce1 must still be rejected as a replay (not evicted by nonce3).
+    assert.equal((await post(nonce1, validPayload)).status, 403)
+
+    // Oversized body receives an orderly 413 JSON response.
+    const oversized = await post('d'.repeat(48), JSON.stringify({ agent: 'codex', pad: 'x'.repeat(2_200) }))
+    assert.equal(oversized.status, 413)
+    assert.match(oversized.body, /payload-too-large/)
 
     // After closing, a stale descriptor pointing to a dead PID / dead port can be taken over.
     bridge.close()
@@ -140,13 +157,25 @@ test('protects active bridge descriptors, takes over dead PIDs, and rejects repl
       version: 1, port, key, pid: 999_999, instanceId: 'dead-instance'
     }), 'utf8')
     await assert.rejects(launchOverlay(fixture.path, 'codex'), /桥接服务未就绪或已重启/)
-    const replacement = await startNativeBridge(fixture.path, async () => ({
-      kind: 'allow', env: { HTTPS_PROXY: secondary.url }
-    }))
+
+    // A legacy descriptor (no pid) whose port was reused by an unrelated server (404) can also be taken over.
+    const unrelated = http.createServer((_req, res) => { res.writeHead(404).end() })
+    await new Promise<void>((resolve) => unrelated.listen(0, '127.0.0.1', resolve))
     try {
-      assert.equal((await launchOverlay(fixture.path, 'codex')).HTTPS_PROXY, secondary.url)
+      const addr = unrelated.address()
+      if (!addr || typeof addr === 'string') throw new Error('unexpected address')
+      await writeFile(descriptorPath, JSON.stringify({ version: 1, port: addr.port, key }), 'utf8')
+      const replacement = await startNativeBridge(fixture.path, async () => ({
+        kind: 'allow', env: { HTTPS_PROXY: secondary.url }
+      }))
+      try {
+        assert.equal((await launchOverlay(fixture.path, 'codex')).HTTPS_PROXY, secondary.url)
+      } finally {
+        replacement.close()
+      }
     } finally {
-      replacement.close()
+      unrelated.close()
+      unrelated.closeAllConnections()
     }
   } finally {
     bridge.close()
@@ -154,9 +183,13 @@ test('protects active bridge descriptors, takes over dead PIDs, and rejects repl
   }
 })
 
-test('skips bot identity CLI lookup for native Chat when bot rules only target another agent', async () => {
+test('skips bot lookup only when no bot rules exist, and fails safe when bot rules are configured', async () => {
   const fixture = await tempProfile()
-  const policy = {
+  const chatOnlyPolicy = {
+    ...samplePolicy,
+    native: { chatDefault: { exitId: primary.id, mode: 'proxy' }, chatRules: [], botDefault: null, botRules: [] }
+  }
+  const withBotRulePolicy = {
     ...samplePolicy,
     native: {
       chatDefault: { exitId: primary.id, mode: 'proxy' },
@@ -165,7 +198,7 @@ test('skips bot identity CLI lookup for native Chat when bot rules only target a
       botRules: [{ botId: 'bot-ag', exitId: secondary.id, mode: 'proxy' }]
     }
   }
-  const host = mockHost({ storage: { 'egress-policy-v1': JSON.stringify({ policy, revision: 1 }) } })
+  const host = mockHost({ storage: { 'egress-policy-v1': JSON.stringify({ policy: chatOnlyPolicy, revision: 1 }) } })
   const worker = await mountWorker({ default: (api) => activateWith(api, {
     probe: async (url) => url === primary.url ? primary.expectedIp : secondary.expectedIp,
     agents: async () => [],
@@ -175,12 +208,21 @@ test('skips bot identity CLI lookup for native Chat when bot rules only target a
   try {
     await worker.request('egress.read', { refresh: true })
     let botLookupCalls = 0
-    const overlay = await launchOverlay(fixture.path, 'codex', async () => {
+    const chatOverlay = await launchOverlay(fixture.path, 'codex', async () => {
       botLookupCalls++
       return null
     })
-    assert.equal(overlay.HTTPS_PROXY, primary.url)
+    assert.equal(chatOverlay.HTTPS_PROXY, primary.url)
     assert.equal(botLookupCalls, 0)
+
+    // Once any bot rule exists, always query real bot identity (never rely on cached roster).
+    await worker.request('egress.save', { revision: 1, policy: withBotRulePolicy })
+    const botOverlay = await launchOverlay(fixture.path, 'codex', async () => {
+      botLookupCalls++
+      return 'bot-ag'
+    })
+    assert.equal(botOverlay.HTTPS_PROXY, secondary.url)
+    assert.equal(botLookupCalls, 1)
   } finally {
     await worker.deactivate()
     await fixture.remove()

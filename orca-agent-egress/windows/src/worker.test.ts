@@ -1,11 +1,14 @@
+import { existsSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import http from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
 import { BRIDGE_DIR, BRIDGE_FILE } from './native-launcher.mjs'
 import { samplePolicy, sampleSnapshot } from './panel.check.ts'
 import { FAILURE_LIFETIME, health, parsePolicy } from './policy'
-import activateDefault, { activateWith, deactivate, isTestEnvironment } from './worker'
+import { probeExit, probeExitDetailed } from './probe'
+import activateDefault, { activateWith, deactivate, isTestEnvironment, resolveBridgeProfile } from './worker'
 
 const marker = 'HTTP_PROXY'
 const ipByRoute = Object.fromEntries(samplePolicy.exits.map(({ url, expectedIp }) => [url, expectedIp]))
@@ -192,25 +195,32 @@ test('denies operations if a previously saved policy cannot be read', async () =
   }
 })
 
-test('default activate never overwrites host native-bridge.json in test environments', async () => {
+test('default activate never overwrites host native-bridge.json or launcher.mjs in test environments', async () => {
   const fakeHostProfile = await mkdtemp(join(tmpdir(), 'orca-egress-host-guard-'))
   const bridgeDir = join(fakeHostProfile, BRIDGE_DIR)
   const descriptorPath = join(bridgeDir, BRIDGE_FILE)
+  const launcherPath = join(bridgeDir, 'launcher.mjs')
   const sentinel = JSON.stringify({ version: 1, port: 49999, key: 'a'.repeat(64), pid: 999999, instanceId: 'host-sentinel' })
   await mkdir(bridgeDir, { recursive: true })
   await writeFile(descriptorPath, sentinel, 'utf8')
   const prevProfile = process.env.ORCA_USER_DATA_PATH
   const prevTestFlag = process.env.ORCA_PLUGIN_TEST
   const prevOverride = process.env.ORCA_EGRESS_BRIDGE_DIR
-  process.env.ORCA_USER_DATA_PATH = fakeHostProfile
-  process.env.ORCA_PLUGIN_TEST = '1'
-  delete process.env.ORCA_EGRESS_BRIDGE_DIR
-  const worker = await mountWorker({ default: activateDefault, deactivate }, { host: mockHost() })
+  let worker: Awaited<ReturnType<typeof mountWorker>> | undefined
   try {
+    process.env.ORCA_USER_DATA_PATH = fakeHostProfile
+    process.env.ORCA_PLUGIN_TEST = '1'
+    // Even if ORCA_EGRESS_BRIDGE_DIR points to or inside ORCA_USER_DATA_PATH, test mode must refuse it.
+    process.env.ORCA_EGRESS_BRIDGE_DIR = join(fakeHostProfile, 'nested')
+    assert.equal(resolveBridgeProfile(), undefined)
+    assert.equal(isTestEnvironment({ NODE_ENV: 'test' }, []), false)
     assert.equal(isTestEnvironment(), true)
+
+    worker = await mountWorker({ default: activateDefault, deactivate }, { host: mockHost() })
     assert.equal(await readFile(descriptorPath, 'utf8'), sentinel)
+    assert.equal(existsSync(launcherPath), false)
   } finally {
-    await worker.deactivate()
+    await worker?.deactivate()
     if (prevProfile === undefined) delete process.env.ORCA_USER_DATA_PATH
     else process.env.ORCA_USER_DATA_PATH = prevProfile
     if (prevTestFlag === undefined) delete process.env.ORCA_PLUGIN_TEST
@@ -218,5 +228,44 @@ test('default activate never overwrites host native-bridge.json in test environm
     if (prevOverride === undefined) delete process.env.ORCA_EGRESS_BRIDGE_DIR
     else process.env.ORCA_EGRESS_BRIDGE_DIR = prevOverride
     await rm(fakeHostProfile, { recursive: true, force: true, maxRetries: 2 })
+  }
+})
+
+test('probeExit races echo targets concurrently, aborts the slower request, and handles HTTP 407 fast', async () => {
+  let slowAborted = false
+  let calls = 0
+  const ip = await probeExit('http://127.0.0.1:18080', (_proxy, _target, signal) => {
+    const index = calls++
+    if (index === 0) {
+      return new Promise<string>((_resolve, reject) => {
+        signal?.addEventListener('abort', () => {
+          slowAborted = true
+          reject(new Error('timeout'))
+        }, { once: true })
+      })
+    }
+    return Promise.resolve('192.0.2.42')
+  })
+  assert.equal(ip, '192.0.2.42')
+  assert.equal(slowAborted, true)
+
+  const proxy407 = http.createServer((_req, res) => {
+    res.writeHead(407, { connection: 'close' }).end()
+  })
+  proxy407.on('connect', (_req, socket) => {
+    socket.end('HTTP/1.1 407 Proxy Authentication Required\r\nConnection: close\r\n\r\n')
+  })
+  await new Promise<void>((resolve) => proxy407.listen(0, '127.0.0.1', resolve))
+  try {
+    const addr = proxy407.address()
+    if (!addr || typeof addr === 'string') throw new Error('unexpected address')
+    const started = Date.now()
+    const outcome = await probeExitDetailed('http://127.0.0.1:' + addr.port)
+    assert.equal(outcome.ip, null)
+    assert.equal(outcome.reason, 'auth-required')
+    assert.ok(Date.now() - started < 1_500)
+  } finally {
+    proxy407.close()
+    proxy407.closeAllConnections()
   }
 })

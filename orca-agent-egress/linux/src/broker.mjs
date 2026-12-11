@@ -9,6 +9,12 @@ import { ProxyFailure, failureReason, hopHeaders, openTunnel, proxyError, proxyR
 
 const ATTACH_PATH = '/_orca_egress_attach'
 const MAX_SESSIONS = 128
+const MAX_SUN_PATH_BYTES = 107
+
+export function selectSocketBaseDir(candidateTmpDir = tmpdir()) {
+  const samplePath = join(candidateTmpDir, 'orca-egress-XXXXXX', 'cli-999999.sock')
+  return Buffer.byteLength(samplePath, 'utf8') <= MAX_SUN_PATH_BYTES ? candidateTmpDir : '/tmp'
+}
 
 function unavailable(response) {
   response.writeHead(503, { connection: 'close', 'content-type': 'text/plain' })
@@ -103,8 +109,7 @@ export class EgressBroker {
     if (this.#closed || this.#sessions.size >= MAX_SESSIONS) {
       throw new Error('The egress broker cannot accept another session.')
     }
-    const baseTmp = tmpdir()
-    const socketBase = join(baseTmp, 'orca-egress-XXXXXX', 'cli-9999.sock').length <= 96 ? baseTmp : '/tmp'
+    const socketBase = selectSocketBaseDir(tmpdir())
     this.#directory ??= mkdtempSync(join(socketBase, 'orca-egress-'))
     const id = `cli-${++this.#nextSession}`
     const bindingId = randomUUID()
@@ -239,7 +244,7 @@ export class EgressBroker {
     route.timer.unref()
   }
 
-  #check(route) {
+  #check(route, { background = false } = {}) {
     if (route.check) return route.check.result
     const controller = new AbortController()
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(this.#probeTimeoutMs)])
@@ -260,7 +265,7 @@ export class EgressBroker {
         return false
       },
     )
-    route.check = { controller, result }
+    route.check = { controller, result, background }
     if (!wasReady) this.#changed()
     return result
   }
@@ -268,7 +273,7 @@ export class EgressBroker {
   async #authorize(session) {
     const { route } = session
     if (this.#updating || !session.control || !route || !this.#sessions.has(session.bindingId)) return null
-    if (route.state === 'ready' && !route.check) return route
+    if (route.state === 'ready' && (!route.check || route.check.background)) return route
     if (route.state === 'blocked') return null
     return await this.#check(route) ? route : null
   }
@@ -326,20 +331,25 @@ export class EgressBroker {
       } else {
         response.destroy()
       }
-      if (!route.check) void this.#check(route)
+      if (!route.check) void this.#check(route, { background: true })
     }, this.#probeTimeoutMs)
     deadline.unref()
     outgoing.once('close', () => clearTimeout(deadline))
     outgoing.once('response', (incoming) => {
       clearTimeout(deadline)
-      incoming.once('error', fail)
+      incoming.once('error', () => {
+        if (transfer.controller.signal.aborted) return
+        close()
+        if (!response.destroyed) response.destroy()
+        if (!route.check) void this.#check(route, { background: true })
+      })
       if (incoming.statusCode === 407) {
         fail(proxyError(incoming.statusCode))
         incoming.destroy()
         return
       }
       if ([502, 503, 504].includes(incoming.statusCode) && !route.check) {
-        void this.#check(route)
+        void this.#check(route, { background: true })
       }
       response.writeHead(incoming.statusCode, { ...hopHeaders(incoming.headers), connection: 'close' })
       incoming.pipe(response)
@@ -374,9 +384,18 @@ export class EgressBroker {
       let clientEnded = false
       peer.once('data', () => { replied = true })
       socket.once('end', () => { clientEnded = true })
-      peer.once('error', fail)
+      const abortTunnelAndVerify = () => {
+        if (transfer.controller.signal.aborted) return
+        close()
+        if (!socket.destroyed) socket.destroy()
+        if (!route.check) void this.#check(route, { background: true })
+      }
+      peer.once('error', abortTunnelAndVerify)
       peer.once('close', () => {
-        if (!replied && !clientEnded && !socket.destroyed) fail(new ProxyFailure('proxy-interrupted'))
+        if (!replied && !clientEnded && !socket.destroyed && !transfer.controller.signal.aborted) {
+          abortTunnelAndVerify()
+          return
+        }
         socket.end()
       })
       socket.write('HTTP/1.1 200 Connection Established\r\n\r\n')

@@ -86,14 +86,16 @@ function echo(proxy: URL, target: Echo, signal?: AbortSignal): Promise<string> {
   })
 }
 
-export async function probeExitDetailed(proxyUrl: string): Promise<ProbeOutcome> {
+export type EchoRunner = (proxy: URL, target: Echo, signal?: AbortSignal) => Promise<string>
+
+export async function probeExitDetailed(proxyUrl: string, runEcho: EchoRunner = echo): Promise<ProbeOutcome> {
   const proxy = URL.parse(proxyUrl)
   if (!proxy || !['http:', 'https:'].includes(proxy.protocol) || proxy.username || proxy.password) {
     return { ip: null, reason: 'invalid-proxy' }
   }
   const controller = new AbortController()
   try {
-    const ip = await Promise.any(echoes.map((target) => echo(proxy, target, controller.signal)))
+    const ip = await Promise.any(echoes.map((target) => runEcho(proxy, target, controller.signal)))
     return { ip, reason: 'ok' }
   } catch (error) {
     const errors = error instanceof AggregateError ? error.errors : [error]
@@ -106,7 +108,7 @@ export async function probeExitDetailed(proxyUrl: string): Promise<ProbeOutcome>
   }
 }
 
-export async function probeExit(proxyUrl: string): Promise<string | null> {
-  const { ip } = await probeExitDetailed(proxyUrl)
+export async function probeExit(proxyUrl: string, runEcho: EchoRunner = echo): Promise<string | null> {
+  const { ip } = await probeExitDetailed(proxyUrl, runEcho)
   return ip
 }

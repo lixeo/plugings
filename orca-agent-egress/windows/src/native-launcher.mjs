@@ -86,15 +86,30 @@ async function routeRequest(profile, target) {
         if (received.length > 8_192) request.destroy(new Error('代理出口插件响应过长'))
       })
       response.on('end', () => {
-        if (response.statusCode !== 200 ||
-            !matchesMac(response.headers['x-egress-mac'], sign(key, 'response', nonce, received))) {
-          reject(new Error('代理出口插件启动器认证失败'))
+        if (response.statusCode === 429) {
+          reject(new Error('代理出口插件请求过于频繁，请稍后重试 (HTTP 429)'))
+          return
+        }
+        if (response.statusCode === 413) {
+          reject(new Error('代理出口插件请求体超过大小限制 (HTTP 413)'))
+          return
+        }
+        if (response.statusCode === 401 || response.statusCode === 403) {
+          reject(new Error('代理出口插件启动器认证失败 (HTTP ' + response.statusCode + ')'))
+          return
+        }
+        if (response.statusCode !== 200) {
+          reject(new Error('代理出口插件返回异常状态 (HTTP ' + response.statusCode + ')'))
+          return
+        }
+        if (!matchesMac(response.headers['x-egress-mac'], sign(key, 'response', nonce, received))) {
+          reject(new Error('代理出口插件响应签名校验失败'))
           return
         }
         try {
           resolve(JSON.parse(received))
-        } catch (error) {
-          reject(error)
+        } catch {
+          reject(new Error('代理出口插件返回了无效的 JSON 响应'))
         }
       })
     })

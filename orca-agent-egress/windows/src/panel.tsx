@@ -68,12 +68,12 @@ async function perform(label: string, action: () => Promise<void>) {
 
 function refresh(check = true) {
   return perform('读取出口状态…', async () => {
-    const keepDraft = hasChanges()
     const result = await plugin.request('egress.read', { refresh: check })
+    const dirty = hasChanges()
     if (!read(applied) && !result.policy) set(tab, 'exits')
     set(applied, result)
     set(now, Date.now())
-    if (!keepDraft && !hasChanges()) loadEditor(result)
+    if (!dirty) loadEditor(result)
   })
 }
 
@@ -86,10 +86,10 @@ export function setup(context?: { subscriptions?: { push: (item: { dispose: () =
     if (!active) return
     void plugin.request('egress.read', { refresh: true }).then((result) => {
       if (!active) return
-      const keepDraft = hasChanges()
+      const dirty = hasChanges()
       set(applied, result)
       set(now, Date.now())
-      if (!keepDraft) loadEditor(result)
+      if (!dirty) loadEditor(result)
     }).catch(() => {})
   })
 }
@@ -125,7 +125,7 @@ function showCheck(exit: Exit, live: Snapshot) {
   const observed = manual?.health ?? (saved && live.health.find(({ id }) => id === exit.id)?.check)
   const currentTime = read(now)
   if (observed?.checkedAt !== null && observed?.checkedAt !== undefined) {
-    if (observed.status === 'verified' && currentTime - observed.checkedAt >= 45_000) {
+    if ((observed.status === 'verified' || observed.status === 'mismatch') && currentTime - observed.checkedAt >= 45_000) {
       return { ...observed, status: 'stale' as const }
     }
     if (observed.status === 'unavailable' && currentTime - observed.checkedAt >= 5_000) {
