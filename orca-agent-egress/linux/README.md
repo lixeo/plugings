@@ -11,16 +11,16 @@ Orca 可以把新启动的本机 Linux Agent CLI 放进独立的网络命名空�
 下载并解压仓库 ZIP，或克隆仓库。从仓库根目录构建。将 `launch.py` 和 `guard` 一起安装在 Agent 可写工作区以外。每次启动前，插件会检查这两个文件的路径，经过可写工作区的符号链接也会被拒绝。下例使用 Orca 随 Linux 桌面安装的 CLI 名称 `orca-ide`。
 
 ```sh
-make -C orca-agent-egress-linux runtime RUNTIME_DIR="$HOME/.local/libexec/orca-agent-egress"
+make -C orca-agent-egress/linux runtime RUNTIME_DIR="$HOME/.local/libexec/orca-agent-egress"
 /usr/bin/python3 -I "$HOME/.local/libexec/orca-agent-egress/launch.py" check
-orca-ide plugin validate orca-agent-egress-linux --json
-orca-ide plugin inspect orca-agent-egress-linux --json
+orca-ide plugin validate orca-agent-egress/linux --json
+orca-ide plugin inspect orca-agent-egress/linux --json
 ```
 
 `check` 成功时输出运行时协议 1。支持结构化管道中继的运行时还报告 `structuredArgv: true`。宿主用户命名空间受限时，先在支持该运行时的测试环境验收。插件安装会展示待授权权限与 Orca 生成的指纹。
 
 ```sh
-orca-ide plugin install "$PWD/orca-agent-egress-linux" --json
+orca-ide plugin install "$PWD/orca-agent-egress/linux" --json
 ```
 
 确认标识为 `local.agent-egress-control`，按 Orca 提示批准本次安装。打开 **Settings → Plugins → Agent Egress Control**。先填 **Linux launcher path**，使用上一步生成的 `launch.py` 绝对路径。**Isolated agent home directory** 可选，默认 `~/.local/state/orca-agent-egress`。然后填写 **Proxy policy**。下面的端口和探测域是示例，改为自己的上游和探测地址。
@@ -84,11 +84,11 @@ orca-ide plugin install "$PWD/orca-agent-egress-linux" --json
 
 ```sh
 test_runtime=$(mktemp -d /tmp/orca-egress-runtime.XXXXXXXX)
-make -C orca-agent-egress-linux test RUNTIME_DIR="$test_runtime"
-orca-ide plugin validate orca-agent-egress-linux --json
-orca-ide plugin test orca-agent-egress-linux --json
-orca-ide plugin check orca-agent-egress-linux --json
-orca-ide plugin inspect orca-agent-egress-linux --json
+make -C orca-agent-egress/linux test RUNTIME_DIR="$test_runtime"
+orca-ide plugin validate orca-agent-egress/linux --json
+orca-ide plugin test orca-agent-egress/linux --json
+orca-ide plugin check orca-agent-egress/linux --json
+orca-ide plugin inspect orca-agent-egress/linux --json
 ```
 
 [测试观测与宿主验收](HOST-INTEGRATION.md)

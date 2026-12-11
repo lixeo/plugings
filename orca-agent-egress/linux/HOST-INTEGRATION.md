@@ -38,7 +38,7 @@
 
 ### 结构化执行验证
 
-`make -C orca-agent-egress-linux test RUNTIME_DIR="$test_runtime"` 保留原有 PTY 测试，并新增通过 worker 真实 hook 处理函数驱动的结构化测试。Node 用 `child_process.spawn` 的三个管道启动无凭据测试 provider。测试确认源描述符为 AF_UNIX，直接把它们交给 guard 被拒绝。经中继的目标看到三个匿名管道，额外描述符已关闭。测试还验证了原样 argv 和 argv[0]、二进制往返、背压、单独关闭 stdout、stdin EOF、退出码、取消与后代清理。
+`make -C orca-agent-egress/linux test RUNTIME_DIR="$test_runtime"` 保留原有 PTY 测试，并新增通过 worker 真实 hook 处理函数驱动的结构化测试。Node 用 `child_process.spawn` 的三个管道启动无凭据测试 provider。测试确认源描述符为 AF_UNIX，直接把它们交给 guard 被拒绝。经中继的目标看到三个匿名管道，额外描述符已关闭。测试还验证了原样 argv 和 argv[0]、二进制往返、背压、单独关闭 stdout、stdin EOF、退出码、取消与后代清理。
 
 在同一组 loopback 目标上，测试 provider 经共享和专用代理分别命中 3 次和 2 次，直连为 0。另有 1 次独立直连对照，两条代理各有 1 次独立正向对照。用例覆盖全局继承、按 Agent 覆盖与阻断、专用代理停机期间共享代理仍通、探测恢复、释放绑定及重启后旧绑定失效。宿主入口的独立验收范围见上表。
 
@@ -84,9 +84,9 @@
 
 ```bash
 snapshot=$(mktemp -d /tmp/orca-egress-source.XXXXXXXX)
-git archive HEAD orca-agent-egress-linux | tar -xf - -C "$snapshot"
-make -C "$snapshot/orca-agent-egress-linux" runtime RUNTIME_DIR="$snapshot/runtime"
-node "$snapshot/orca-agent-egress-linux/tests/host-fixture.mjs" "$snapshot/runtime/launch.py"
+git archive HEAD orca-agent-egress/linux | tar -xf - -C "$snapshot"
+make -C "$snapshot/orca-agent-egress/linux" runtime RUNTIME_DIR="$snapshot/runtime"
+node "$snapshot/orca-agent-egress/linux/tests/host-fixture.mjs" "$snapshot/runtime/launch.py"
 ```
 
 另开 Bash，设置相同的 `snapshot`，按夹具输出设置 `workspace` 和 `profile`。以下以 Orca 安装在 `/opt/Orca` 为例。
@@ -134,7 +134,7 @@ orca_test agent launch --agent codex --surface terminal --worktree "path:$worksp
 ```bash
 orca_test terminal close --worktree "path:$workspace" --all --environment local --json
 rm -f "$workspace/fixture-codex.ready" "$workspace/fixture-codex.response"
-orca_test plugin install "$snapshot/orca-agent-egress-linux" --environment local --json
+orca_test plugin install "$snapshot/orca-agent-egress/linux" --environment local --json
 ```
 
 核对 `approval_required` 返回的插件、版本和三项权限。在获准的独立 profile 中用当次返回的 `--approve` 指纹重跑同一安装命令。在该桌面的插件设置填入夹具输出的 `runtimePath`、`stateDirectory` 和 `policy`，再打开严格模式。

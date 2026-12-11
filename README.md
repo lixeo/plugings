@@ -7,10 +7,8 @@
 | 分类 | 目录 | 平台 / 宿主 | 核心能力 | 状态 | 文档入口 |
 | --- | --- | --- | --- | --- | --- |
 | **Orca 插件** | `bots-context-hub/` | Windows / macOS / Linux（Node 24 + Orca ≥ 1.4.246） | 多 Bot 协作 L1+L2+L3 上下文与 Token 治理套件：零依赖 `node:sqlite` + FTS5 Stdio MCP Server、只读侧边栏面板、L1 技能模板与治理手册 | 已验证 | [README](bots-context-hub/README.md) · [L1+L2 手册](bots-context-hub/docs/bots-group-l1-l2-playbook.md) · [实测摘要](bots-context-hub/docs/validation-summary.md) |
-| **Orca 插件** | `orca-agent-egress/` | Windows（Orca） | 在侧边栏按 Agent 或 Bot 选择代理出口、检测代理连通性与公网 IP；为终端与原生启动器注入进程环境 | 维护中 | [README](orca-agent-egress/README.md) |
-| **Orca 插件** | `orca-agent-egress-linux/` | Linux x86-64（Orca） | 将受管 Agent 隔离到独立网络命名空间，支持全局代理、按 Agent 覆盖、阻断与健康探测恢复 | 维护中 | [README](orca-agent-egress-linux/README.md) · [宿主集成](orca-agent-egress-linux/HOST-INTEGRATION.md) |
+| **Orca 插件 & 补丁** | `orca-agent-egress/` | Windows / Linux x86-64（Orca） | Agent 出站代理套件：Windows 代理出口插件（`windows/`）、Linux 命名空间隔离插件（`linux/`）与 Orca 1.4.288 Linux 宿主补丁（`host-patch/`） | 维护中 | [总览](orca-agent-egress/README.md) · [Windows](orca-agent-egress/windows/README.md) · [Linux](orca-agent-egress/linux/README.md) · [宿主补丁](orca-agent-egress/host-patch/README.md) |
 | **Orca & DSH Skills** | `pstack/` | Orca / Antigravity / DSH | 34 个工程工作流技能包（`poteto-mode`、`architect`、`tdd`、`interrogate` 等），含 Orca 原版与 DSH 迁移版 | 维护中 | [全部技能](pstack/skills) · [Orca 说明](pstack/skills/poteto-mode/references/orca-runtime.md) · [DSH 迁移说明](pstack/dsh/README.md) |
-| **Orca 宿主补丁** | `orca-agent-egress-host/` | Linux x86-64（Orca 1.4.288） | 为原生 Chat、Bot、Worker、会话恢复与配对执行接入 Linux Agent Egress Control 命名空间隔离 | 已发布 | [README](orca-agent-egress-host/README.md) |
 | **Windows 网络工具** | `windows-selective-tun/` | Windows | 按程序名走固定 TUN 出口、其余流量直连 Wi-Fi；含 Mihomo 配置、DNS/防火墙脚本、WireGuard 中转示例与验收步骤 | 维护中 | [部署与验收](windows-selective-tun/README.md) · [验收记录](windows-selective-tun/validation.md) |
 
 ---
@@ -27,12 +25,14 @@
 
 详见 [bots-context-hub/README.md](bots-context-hub/README.md)。
 
-### Agent 代理管理
+### Agent 代理管理（`orca-agent-egress/`）
+
+详见 [orca-agent-egress/README.md](orca-agent-egress/README.md)。
 
 | 实现 | 适用场景 |
 | --- | --- |
-| [Windows 代理出口](orca-agent-egress/README.md) | 在面板按 Agent 或 Bot 选择出口、检查代理和公网 IP。终端与原生启动器设置进程环境，也可继承系统分流。主机级断流需另配 Windows 网络策略。 |
-| [Linux Agent Egress Control](orca-agent-egress-linux/README.md) | 在 Linux x86-64 上将受管 Agent 放入独立网络命名空间。支持全局代理、按 Agent 覆盖、阻断与健康探测恢复。原生 Chat、Bot、Worker、会话恢复和配对执行可使用 [Orca 1.4.288 宿主补丁](orca-agent-egress-host/README.md)。 |
+| [Windows 代理出口](orca-agent-egress/windows/README.md) | 在面板按 Agent 或 Bot 选择出口、检查代理和公网 IP。终端与原生启动器设置进程环境，也可继承系统分流。主机级断流需另配 Windows 网络策略。 |
+| [Linux Agent Egress Control](orca-agent-egress/linux/README.md) | 在 Linux x86-64 上将受管 Agent 放入独立网络命名空间。支持全局代理、按 Agent 覆盖、阻断与健康探测恢复。原生 Chat、Bot、Worker、会话恢复和配对执行可使用 [Orca 1.4.288 宿主补丁](orca-agent-egress/host-patch/README.md)。 |
 
 ---
 
@@ -75,9 +75,7 @@ python3 pstack/dsh/install.py --check
 ```text
 plugings/
 ├── bots-context-hub/          # Orca 插件 + Stdio MCP Server + L1/L2 协作文档与 Skill
-├── orca-agent-egress/         # Orca Windows 代理出口管理插件
-├── orca-agent-egress-linux/   # Orca Linux 命名空间代理隔离插件
-├── orca-agent-egress-host/    # Orca 1.4.288 Linux 宿主补丁
+├── orca-agent-egress/         # Orca Agent 代理出口系列（windows/、linux/、host-patch/）
 ├── pstack/                    # 34 个工程工作流技能包（Orca 版 + DSH 迁移版）
 ├── windows-selective-tun/     # Windows 按需 TUN 分流配置与验收工具
 ├── .gitignore
@@ -97,7 +95,7 @@ plugings/
 
 ### Orca 插件通用门禁命令
 
-修改任意 Orca 插件目录（以 `<plugin-dir>` 表示，如 `bots-context-hub`、`orca-agent-egress`、`orca-agent-egress-linux`）后，建议在仓库根目录执行完整门禁：
+修改任意 Orca 插件目录（以 `<plugin-dir>` 表示，如 `bots-context-hub`、`orca-agent-egress/windows`、`orca-agent-egress/linux`）后，建议在仓库根目录执行完整门禁：
 
 ```sh
 orca plugin validate <plugin-dir> --json
