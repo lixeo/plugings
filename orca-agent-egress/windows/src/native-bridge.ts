@@ -1,16 +1,17 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
-import { closeSync, openSync, readFileSync, statSync, unlinkSync, writeSync } from 'node:fs'
+import { closeSync, openSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeSync } from 'node:fs'
 import { mkdir, open, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import http from 'node:http'
 import { createConnection } from 'node:net'
-import { isAbsolute, join } from 'node:path'
+import { tmpdir } from 'node:os'
+import { basename, dirname, isAbsolute, join, relative, resolve as resolvePath, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { BRIDGE_DIR, BRIDGE_FILE, matchesMac, sign } from './native-launcher.mjs'
 import { AGENT_ID, BOT_ID, type NativeDecision, type NativeTarget } from './protocol'
 
 type ResolveNative = (target: NativeTarget) => Promise<NativeDecision>
 type Bridge = { launcher: string; close: () => void }
-type BridgeOptions = { maxNonces?: number }
+type BridgeOptions = { maxNonces?: number; testIsolation?: { userData?: string } }
 
 export const LOCK_FILE = 'native-bridge.lock'
 const LOCK_STALE_MS = 10_000
@@ -81,42 +82,152 @@ function isLegacyBridgeAlive(port: number, timeoutMs = 400): Promise<boolean> {
   })
 }
 
-async function isLockStale(lockPath: string): Promise<boolean> {
-  try {
-    const raw = await readFile(lockPath, 'utf8')
-    const parsed = JSON.parse(raw) as { pid?: unknown }
-    if (typeof parsed?.pid === 'number') {
-      // Never reclaim a lock owned by a still-living PID.
-      return !isPidAlive(parsed.pid)
+export function canonicalizePhysicalPath(target: string): string | null {
+  let current = resolvePath(target)
+  const tail: string[] = []
+  while (true) {
+    try {
+      const realBase = realpathSync(current)
+      const full = tail.length ? join(realBase, ...tail.reverse()) : realBase
+      return process.platform === 'win32' ? full.toLowerCase() : full
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return null
+      const parent = dirname(current)
+      if (parent === current) return null
+      tail.push(basename(current))
+      current = parent
     }
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return true
-  }
-  // Only corrupt / unparseable lock files older than LOCK_STALE_MS may be reclaimed.
-  try {
-    const info = await stat(lockPath)
-    return Date.now() - info.mtimeMs > LOCK_STALE_MS
-  } catch {
-    return true
   }
 }
 
-function isLockStaleSync(lockPath: string): boolean {
+function isSameOrInsideCanonical(parent: string, child: string): boolean {
+  const rel = relative(parent, child)
+  return rel === '' || (rel !== '..' && !rel.startsWith('..' + sep) && !isAbsolute(rel))
+}
+
+function isStrictlyInsideCanonical(parent: string, child: string): boolean {
+  const rel = relative(parent, child)
+  return rel !== '' && rel !== '..' && !rel.startsWith('..' + sep) && !isAbsolute(rel)
+}
+
+export function isSameOrInside(parent: string, child: string): boolean {
+  const realParent = canonicalizePhysicalPath(parent)
+  const realChild = canonicalizePhysicalPath(child)
+  return realParent !== null && realChild !== null && isSameOrInsideCanonical(realParent, realChild)
+}
+
+export function isStrictlyInside(parent: string, child: string): boolean {
+  const realParent = canonicalizePhysicalPath(parent)
+  const realChild = canonicalizePhysicalPath(child)
+  return realParent !== null && realChild !== null && isStrictlyInsideCanonical(realParent, realChild)
+}
+
+export function isIsolatedTestBridgeProfile(profileDir: string, userData?: string): boolean {
+  if (!isAbsolute(profileDir)) return false
+  const realTmp = canonicalizePhysicalPath(tmpdir())
+  const realProfile = canonicalizePhysicalPath(profileDir)
+  const realBridgeDir = canonicalizePhysicalPath(join(profileDir, BRIDGE_DIR))
+  if (!realTmp || !realProfile || !realBridgeDir) return false
+  if (!isStrictlyInsideCanonical(realTmp, realProfile) || !isStrictlyInsideCanonical(realTmp, realBridgeDir)) {
+    return false
+  }
+  const trimmedUserData = userData?.trim()
+  if (trimmedUserData && isAbsolute(trimmedUserData)) {
+    const realUserData = canonicalizePhysicalPath(trimmedUserData)
+    if (!realUserData) return false
+    if (isSameOrInsideCanonical(realUserData, realProfile) || isSameOrInsideCanonical(realUserData, realBridgeDir)) {
+      return false
+    }
+  }
+  return true
+}
+
+async function inspectLock(lockPath: string): Promise<'missing' | 'stale' | 'active'> {
+  let raw: string
   try {
-    const raw = readFileSync(lockPath, 'utf8')
+    raw = await readFile(lockPath, 'utf8')
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'ENOENT' ? 'missing' : 'active'
+  }
+  try {
     const parsed = JSON.parse(raw) as { pid?: unknown }
     if (typeof parsed?.pid === 'number') {
-      return !isPidAlive(parsed.pid)
+      return isPidAlive(parsed.pid) ? 'active' : 'stale'
     }
+  } catch {
+    // Fall through to mtime check for corrupt/unparseable lock files.
+  }
+  try {
+    const info = await stat(lockPath)
+    return Date.now() - info.mtimeMs > LOCK_STALE_MS ? 'stale' : 'active'
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return true
+    return (error as NodeJS.ErrnoException).code === 'ENOENT' ? 'missing' : 'active'
+  }
+}
+
+function inspectLockSync(lockPath: string): 'missing' | 'stale' | 'active' {
+  let raw: string
+  try {
+    raw = readFileSync(lockPath, 'utf8')
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'ENOENT' ? 'missing' : 'active'
+  }
+  try {
+    const parsed = JSON.parse(raw) as { pid?: unknown }
+    if (typeof parsed?.pid === 'number') {
+      return isPidAlive(parsed.pid) ? 'active' : 'stale'
+    }
+  } catch {
+    // Fall through to mtime check for corrupt/unparseable lock files.
   }
   try {
     const info = statSync(lockPath)
-    return Date.now() - info.mtimeMs > LOCK_STALE_MS
-  } catch {
-    return true
+    return Date.now() - info.mtimeMs > LOCK_STALE_MS ? 'stale' : 'active'
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'ENOENT' ? 'missing' : 'active'
   }
+}
+
+export async function tryReclaimStaleLock(lockPath: string): Promise<'retry' | 'busy'> {
+  const state = await inspectLock(lockPath)
+  if (state === 'missing') return 'retry'
+  if (state === 'active') return 'busy'
+  const reclaimPath = lockPath + '.reclaim-' + randomUUID()
+  try {
+    await rename(lockPath, reclaimPath)
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'ENOENT' ? 'retry' : 'busy'
+  }
+  const recheck = await inspectLock(reclaimPath)
+  if (recheck === 'active') {
+    await rename(reclaimPath, lockPath).catch(() => {})
+    return 'busy'
+  }
+  if (recheck === 'stale') {
+    await rm(reclaimPath, { force: true }).catch(() => {})
+  }
+  return 'retry'
+}
+
+export function tryReclaimStaleLockSync(lockPath: string): 'retry' | 'busy' {
+  const state = inspectLockSync(lockPath)
+  if (state === 'missing') return 'retry'
+  if (state === 'active') return 'busy'
+  const reclaimPath = lockPath + '.reclaim-' + randomUUID()
+  try {
+    renameSync(lockPath, reclaimPath)
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'ENOENT' ? 'retry' : 'busy'
+  }
+  const recheck = inspectLockSync(reclaimPath)
+  if (recheck === 'active') {
+    try { renameSync(reclaimPath, lockPath) } catch { /* ignore */ }
+    return 'busy'
+  }
+  if (recheck === 'stale') {
+    try { unlinkSync(reclaimPath) } catch { /* ignore */ }
+  }
+  return 'retry'
 }
 
 export function releaseLockIfOwnedSync(lockPath: string, ownerToken: string): boolean {
@@ -146,21 +257,25 @@ async function withBridgeLock<T>(dir: string, fn: () => Promise<T>): Promise<T> 
   const payload = JSON.stringify({ ownerToken, pid: process.pid, startedAt: Date.now() })
   let lockAcquired = false
   for (let attempt = 1; attempt <= 25; attempt++) {
+    let handle: Awaited<ReturnType<typeof open>> | undefined
+    let created = false
     try {
-      const handle = await open(lockPath, 'wx', 0o600)
-      try {
-        await handle.writeFile(payload, 'utf8')
-      } finally {
-        await handle.close()
-      }
+      handle = await open(lockPath, 'wx', 0o600)
+      created = true
+      await handle.writeFile(payload, 'utf8')
+      await handle.close()
+      handle = undefined
       lockAcquired = true
       break
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
-      if (await isLockStale(lockPath)) {
-        await rm(lockPath, { force: true })
-        continue
+      if (handle) await handle.close().catch(() => {})
+      if (created) {
+        await rm(lockPath, { force: true }).catch(() => {})
+        throw error
       }
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+      const action = await tryReclaimStaleLock(lockPath)
+      if (action === 'retry') continue
       await new Promise((resolve) => setTimeout(resolve, Math.min(20 * attempt, 60)))
     }
   }
@@ -175,20 +290,20 @@ async function withBridgeLock<T>(dir: string, fn: () => Promise<T>): Promise<T> 
 function cleanupDescriptorLocked(lockPath: string, descriptorPath: string, instanceId: string): void {
   const ownerToken = randomUUID()
   let fd: number | null = null
+  let created = false
   let lockAcquired = false
   try {
-    try {
-      fd = openSync(lockPath, 'wx', 0o600)
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') return
-      if (!isLockStaleSync(lockPath)) return
+    for (let attempt = 0; attempt < 2; attempt++) {
       try {
-        unlinkSync(lockPath)
         fd = openSync(lockPath, 'wx', 0o600)
-      } catch {
-        return
+        created = true
+        break
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') return
+        if (attempt === 1 || tryReclaimStaleLockSync(lockPath) !== 'retry') return
       }
     }
+    if (fd === null) return
     writeSync(fd, JSON.stringify({ ownerToken, pid: process.pid, startedAt: Date.now() }))
     closeSync(fd)
     fd = null
@@ -196,7 +311,13 @@ function cleanupDescriptorLocked(lockPath: string, descriptorPath: string, insta
     const current = JSON.parse(readFileSync(descriptorPath, 'utf8'))
     if (current && current.instanceId === instanceId) unlinkSync(descriptorPath)
   } catch {
-    // Descriptor already replaced or removed.
+    if (fd !== null) {
+      try { closeSync(fd) } catch { /* ignore */ }
+      fd = null
+    }
+    if (created && !lockAcquired) {
+      try { unlinkSync(lockPath) } catch { /* ignore */ }
+    }
   } finally {
     if (fd !== null) {
       try { closeSync(fd) } catch { /* ignore */ }
@@ -391,6 +512,9 @@ export async function startNativeBridge(
   profile: string, resolve: ResolveNative, options: BridgeOptions = {}
 ): Promise<Bridge> {
   if (!isAbsolute(profile)) throw new Error('Orca profile path must be absolute')
+  if (options.testIsolation && !isIsolatedTestBridgeProfile(profile, options.testIsolation.userData)) {
+    throw new Error('测试模式下禁止写入非隔离桥接目录')
+  }
   const dir = join(profile, BRIDGE_DIR)
   const descriptor = join(dir, BRIDGE_FILE)
   const launcher = join(dir, 'launcher.mjs')

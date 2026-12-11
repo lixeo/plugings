@@ -223,15 +223,14 @@ test('default activate never overwrites host native-bridge.json or launcher.mjs 
     assert.equal(isTestEnvironment({ NODE_ENV: 'test' }, []), false)
     assert.equal(isTestEnvironment(), true)
 
-    worker = await mountWorker({ default: activateDefault, deactivate }, { host: mockHost() })
-    assert.equal(await readFile(descriptorPath, 'utf8'), descriptorSentinel)
-    assert.equal(await readFile(launcherPath, 'utf8'), launcherSentinel)
-  } finally {
     try {
+      worker = await mountWorker({ default: activateDefault, deactivate }, { host: mockHost() })
+      assert.equal(await readFile(descriptorPath, 'utf8'), descriptorSentinel)
+      assert.equal(await readFile(launcherPath, 'utf8'), launcherSentinel)
+    } finally {
       await worker?.deactivate()
-    } catch {
-      // Ensure environment variables and temporary directory are always restored.
     }
+  } finally {
     if (prevProfile === undefined) delete process.env.ORCA_USER_DATA_PATH
     else process.env.ORCA_USER_DATA_PATH = prevProfile
     if (prevTestFlag === undefined) delete process.env.ORCA_PLUGIN_TEST

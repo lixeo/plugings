@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { isAbsolute, join, relative, resolve as resolvePath } from 'node:path'
 import { promisify } from 'node:util'
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
-import { LOCK_FILE, releaseLockIfOwnedSync, startNativeBridge } from './native-bridge'
+import { LOCK_FILE, releaseLockIfOwnedSync, startNativeBridge, tryReclaimStaleLock } from './native-bridge'
 import {
   BRIDGE_DIR, BRIDGE_FILE, codexTerminalArgs, isStructuredSession, launchOverlay, selectedBot, sign
 } from './native-launcher.mjs'
@@ -176,10 +176,15 @@ test('protects active bridge descriptors, takes over dead PIDs/unrelated ports, 
     assert.equal(streamed413.status, 413)
     assert.deepEqual(JSON.parse(streamed413.body), { error: 'payload-too-large' })
 
-    // B2 lock ownership: close() must not delete a lock held by a live PID, and releaseLockIfOwnedSync must not delete a replaced lock.
+    // B2 lock ownership & atomic reclaim:
+    // 1) close() and tryReclaimStaleLock() must never delete a lock held by a live PID;
+    // 2) releaseLockIfOwnedSync must not delete a replaced lock;
+    // 3) a dead-PID lock is atomically reclaimed via rename and allows takeover.
     const lockPath = join(fixture.path, BRIDGE_DIR, LOCK_FILE)
     const liveLock = JSON.stringify({ ownerToken: 'other-live-owner', pid: process.pid, startedAt: Date.now() - 60_000 })
     await writeFile(lockPath, liveLock, 'utf8')
+    assert.equal(await tryReclaimStaleLock(lockPath), 'busy')
+    assert.equal(existsSync(lockPath), true)
     bridge.close()
     assert.equal(existsSync(lockPath), true)
     assert.equal(await readFile(lockPath, 'utf8'), liveLock)
@@ -187,6 +192,20 @@ test('protects active bridge descriptors, takes over dead PIDs/unrelated ports, 
     assert.equal(existsSync(lockPath), true)
     assert.equal(releaseLockIfOwnedSync(lockPath, 'other-live-owner'), true)
     assert.equal(existsSync(lockPath), false)
+
+    // Dead-PID stale lock is atomically reclaimed and allows a new bridge to take over.
+    const deadLock = JSON.stringify({ ownerToken: 'dead-owner', pid: 999_999, startedAt: Date.now() })
+    await writeFile(lockPath, deadLock, 'utf8')
+    assert.equal(await tryReclaimStaleLock(lockPath), 'retry')
+    assert.equal(existsSync(lockPath), false)
+
+    // Test isolation guard in startNativeBridge rejects non-isolated profile before touching filesystem.
+    await assert.rejects(
+      startNativeBridge(fixture.path, async () => ({ kind: 'allow', env: {} }), {
+        testIsolation: { userData: fixture.path }
+      }),
+      /非隔离桥接目录/
+    )
 
     // After closing, a stale descriptor pointing to a dead PID / dead port can be taken over.
     await mkdir(join(fixture.path, BRIDGE_DIR), { recursive: true })

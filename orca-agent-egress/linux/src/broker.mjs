@@ -12,7 +12,7 @@ const MAX_SESSIONS = 128
 const MAX_SUN_PATH_BYTES = 107
 
 export function selectSocketBaseDir(candidateTmpDir = tmpdir()) {
-  const samplePath = join(candidateTmpDir, 'orca-egress-XXXXXX', 'cli-999999.sock')
+  const samplePath = join(candidateTmpDir, 'orca-egress-XXXXXX', 'cli-9999999999999999.sock')
   return Buffer.byteLength(samplePath, 'utf8') <= MAX_SUN_PATH_BYTES ? candidateTmpDir : '/tmp'
 }
 
@@ -40,6 +40,7 @@ function validAuthority(authority) {
 
 export class EgressBroker {
   #directory
+  #directories = new Set()
   #sessions = new Map()
   #routes = new Map()
   #nextSession = 0
@@ -117,12 +118,16 @@ export class EgressBroker {
       throw new Error('The egress broker cannot accept another session.')
     }
     const socketBase = selectSocketBaseDir(tmpdir())
-    this.#directory ??= mkdtempSync(join(socketBase, 'orca-egress-'))
+    if (!this.#directory) {
+      this.#directory = mkdtempSync(join(socketBase, 'orca-egress-'))
+      this.#directories.add(this.#directory)
+    }
     const id = `cli-${++this.#nextSession}`
     const bindingId = randomUUID()
     let path = join(this.#directory, `${id}.sock`)
     if (Buffer.byteLength(path, 'utf8') > MAX_SUN_PATH_BYTES && !this.#directory.startsWith('/tmp/')) {
       this.#directory = mkdtempSync(join('/tmp', 'orca-egress-'))
+      this.#directories.add(this.#directory)
       path = join(this.#directory, `${id}.sock`)
     }
     assertValidSocketPath(path)
@@ -169,7 +174,8 @@ export class EgressBroker {
     this.#closed = true
     for (const session of this.#sessions.values()) this.#closeSession(session)
     for (const route of this.#routes.values()) this.#reset(route)
-    if (this.#directory) rmSync(this.#directory, { recursive: true, force: true })
+    for (const dir of this.#directories) rmSync(dir, { recursive: true, force: true })
+    this.#directories.clear()
   }
 
   #assign(session) {

@@ -1,10 +1,9 @@
 import { execFile } from 'node:child_process'
-import { existsSync, realpathSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { basename, dirname, isAbsolute, join, relative, resolve as resolvePath, sep } from 'node:path'
+import { existsSync } from 'node:fs'
+import { dirname, isAbsolute, join } from 'node:path'
 import { promisify } from 'node:util'
 import type { OrcaWorkerApi } from 'orca/worker'
-import { startNativeBridge } from './native-bridge'
+import { isIsolatedTestBridgeProfile, isSameOrInside, isStrictlyInside, startNativeBridge } from './native-bridge'
 import { probeExit } from './probe'
 import {
   activeExitIds, canonicalIp, effectiveNativeRule, effectiveRule, health, launchEnvironment,
@@ -336,35 +335,7 @@ export function activateWith(orca: OrcaWorkerApi, dependencies: Partial<Dependen
   return () => { stopped = true; clearInterval(timer); bridge?.close() }
 }
 
-function canonicalizePhysicalPath(target: string): string {
-  let current = resolvePath(target)
-  const tail: string[] = []
-  while (true) {
-    try {
-      const realBase = realpathSync(current)
-      const full = tail.length ? join(realBase, ...tail.reverse()) : realBase
-      return process.platform === 'win32' ? full.toLowerCase() : full
-    } catch {
-      const parent = dirname(current)
-      if (parent === current) {
-        const full = tail.length ? join(current, ...tail.reverse()) : current
-        return process.platform === 'win32' ? full.toLowerCase() : full
-      }
-      tail.push(basename(current))
-      current = parent
-    }
-  }
-}
-
-export function isSameOrInside(parent: string, child: string): boolean {
-  const rel = relative(canonicalizePhysicalPath(parent), canonicalizePhysicalPath(child))
-  return rel === '' || (rel !== '..' && !rel.startsWith('..' + sep) && !isAbsolute(rel))
-}
-
-export function isStrictlyInside(parent: string, child: string): boolean {
-  const rel = relative(canonicalizePhysicalPath(parent), canonicalizePhysicalPath(child))
-  return rel !== '' && rel !== '..' && !rel.startsWith('..' + sep) && !isAbsolute(rel)
-}
+export { isSameOrInside, isStrictlyInside }
 
 export function isTestEnvironment(
   env: NodeJS.ProcessEnv = process.env,
@@ -384,9 +355,7 @@ export function resolveBridgeProfile(
   const overrideDir = env.ORCA_EGRESS_BRIDGE_DIR?.trim()
   const userData = env.ORCA_USER_DATA_PATH?.trim()
   if (isTestEnvironment(env, execArgv)) {
-    if (!overrideDir || !isAbsolute(overrideDir)) return undefined
-    if (!isStrictlyInside(tmpdir(), overrideDir)) return undefined
-    if (userData && isAbsolute(userData) && isSameOrInside(userData, overrideDir)) return undefined
+    if (!overrideDir || !isIsolatedTestBridgeProfile(overrideDir, userData)) return undefined
     return overrideDir
   }
   if (overrideDir && isAbsolute(overrideDir)) return overrideDir
@@ -398,9 +367,16 @@ let activationSeq = 0
 export default function activate(orca: OrcaWorkerApi) {
   const seq = ++activationSeq
   stop?.()
+  const inTest = isTestEnvironment()
   const profile = resolveBridgeProfile()
   stop = activateWith(orca, {
-    startBridge: profile ? (resolve) => startNativeBridge(profile, resolve) : undefined,
+    startBridge: profile
+      ? (resolve) => startNativeBridge(
+          profile,
+          resolve,
+          inTest ? { testIsolation: { userData: process.env.ORCA_USER_DATA_PATH } } : undefined
+        )
+      : undefined,
     isCurrent: () => seq === activationSeq
   })
 }
