@@ -1,11 +1,12 @@
 import { execFile } from 'node:child_process'
+import { existsSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import http from 'node:http'
 import { tmpdir } from 'node:os'
 import { isAbsolute, join, relative, resolve as resolvePath } from 'node:path'
 import { promisify } from 'node:util'
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
-import { startNativeBridge } from './native-bridge'
+import { LOCK_FILE, releaseLockIfOwnedSync, startNativeBridge } from './native-bridge'
 import {
   BRIDGE_DIR, BRIDGE_FILE, codexTerminalArgs, isStructuredSession, launchOverlay, selectedBot, sign
 } from './native-launcher.mjs'
@@ -145,13 +146,49 @@ test('protects active bridge descriptors, takes over dead PIDs/unrelated ports, 
     // nonce1 must still be rejected as a replay (not evicted by nonce3).
     assert.equal((await post(nonce1, validPayload)).status, 403)
 
-    // Oversized body receives an orderly 413 JSON response.
+    // Oversized body with Content-Length receives an orderly 413 JSON response.
     const oversized = await post('d'.repeat(48), JSON.stringify({ agent: 'codex', pad: 'x'.repeat(2_200) }))
     assert.equal(oversized.status, 413)
     assert.match(oversized.body, /payload-too-large/)
 
-    // After closing, a stale descriptor pointing to a dead PID / dead port can be taken over.
+    // Streaming chunked body (no Content-Length) > 2048 bytes also receives an orderly 413 JSON response.
+    const streamed413 = await new Promise<{ status: number; body: string }>((resolve, reject) => {
+      const req = http.request({
+        hostname: '127.0.0.1', port, path: '/native/route', method: 'POST', agent: false,
+        headers: {
+          'content-type': 'application/json',
+          'transfer-encoding': 'chunked',
+          'x-egress-nonce': 'e'.repeat(48),
+          'x-egress-mac': '0'.repeat(64)
+        }
+      }, (res) => {
+        let data = ''
+        res.setEncoding('utf8')
+        res.on('data', (chunk) => { data += chunk })
+        res.once('end', () => resolve({ status: res.statusCode ?? 0, body: data }))
+      })
+      req.once('error', reject)
+      req.write('{"agent":"codex","pad":"')
+      req.write('y'.repeat(1_500))
+      req.write('z'.repeat(1_000) + '"}')
+      req.end()
+    })
+    assert.equal(streamed413.status, 413)
+    assert.deepEqual(JSON.parse(streamed413.body), { error: 'payload-too-large' })
+
+    // B2 lock ownership: close() must not delete a lock held by a live PID, and releaseLockIfOwnedSync must not delete a replaced lock.
+    const lockPath = join(fixture.path, BRIDGE_DIR, LOCK_FILE)
+    const liveLock = JSON.stringify({ ownerToken: 'other-live-owner', pid: process.pid, startedAt: Date.now() - 60_000 })
+    await writeFile(lockPath, liveLock, 'utf8')
     bridge.close()
+    assert.equal(existsSync(lockPath), true)
+    assert.equal(await readFile(lockPath, 'utf8'), liveLock)
+    assert.equal(releaseLockIfOwnedSync(lockPath, 'stale-previous-owner'), false)
+    assert.equal(existsSync(lockPath), true)
+    assert.equal(releaseLockIfOwnedSync(lockPath, 'other-live-owner'), true)
+    assert.equal(existsSync(lockPath), false)
+
+    // After closing, a stale descriptor pointing to a dead PID / dead port can be taken over.
     await mkdir(join(fixture.path, BRIDGE_DIR), { recursive: true })
     await writeFile(descriptorPath, JSON.stringify({
       version: 1, port, key, pid: 999_999, instanceId: 'dead-instance'

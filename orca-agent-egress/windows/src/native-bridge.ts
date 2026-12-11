@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from 'node:crypto'
+import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { closeSync, openSync, readFileSync, statSync, unlinkSync, writeSync } from 'node:fs'
 import { mkdir, open, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import http from 'node:http'
@@ -12,7 +12,7 @@ type ResolveNative = (target: NativeTarget) => Promise<NativeDecision>
 type Bridge = { launcher: string; close: () => void }
 type BridgeOptions = { maxNonces?: number }
 
-const LOCK_FILE = 'native-bridge.lock'
+export const LOCK_FILE = 'native-bridge.lock'
 const LOCK_STALE_MS = 10_000
 const MAX_BODY_BYTES = 2_048
 const NONCE_TTL_MS = 60_000
@@ -84,25 +84,67 @@ function isLegacyBridgeAlive(port: number, timeoutMs = 400): Promise<boolean> {
 async function isLockStale(lockPath: string): Promise<boolean> {
   try {
     const raw = await readFile(lockPath, 'utf8')
-    const parsed = JSON.parse(raw) as { pid?: unknown; startedAt?: unknown }
-    if (typeof parsed.pid === 'number' && !isPidAlive(parsed.pid)) return true
-    if (typeof parsed.startedAt === 'number' && Date.now() - parsed.startedAt > LOCK_STALE_MS) return true
-  } catch {
-    try {
-      const info = await stat(lockPath)
-      if (Date.now() - info.mtimeMs > LOCK_STALE_MS) return true
-    } catch {
-      return true
+    const parsed = JSON.parse(raw) as { pid?: unknown }
+    if (typeof parsed?.pid === 'number') {
+      // Never reclaim a lock owned by a still-living PID.
+      return !isPidAlive(parsed.pid)
     }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return true
   }
-  return false
+  // Only corrupt / unparseable lock files older than LOCK_STALE_MS may be reclaimed.
+  try {
+    const info = await stat(lockPath)
+    return Date.now() - info.mtimeMs > LOCK_STALE_MS
+  } catch {
+    return true
+  }
+}
+
+function isLockStaleSync(lockPath: string): boolean {
+  try {
+    const raw = readFileSync(lockPath, 'utf8')
+    const parsed = JSON.parse(raw) as { pid?: unknown }
+    if (typeof parsed?.pid === 'number') {
+      return !isPidAlive(parsed.pid)
+    }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return true
+  }
+  try {
+    const info = statSync(lockPath)
+    return Date.now() - info.mtimeMs > LOCK_STALE_MS
+  } catch {
+    return true
+  }
+}
+
+export function releaseLockIfOwnedSync(lockPath: string, ownerToken: string): boolean {
+  try {
+    const parsed = JSON.parse(readFileSync(lockPath, 'utf8')) as { ownerToken?: unknown }
+    if (parsed?.ownerToken !== ownerToken) return false
+    unlinkSync(lockPath)
+    return true
+  } catch {
+    return false
+  }
+}
+
+async function releaseLockIfOwned(lockPath: string, ownerToken: string): Promise<void> {
+  try {
+    const parsed = JSON.parse(await readFile(lockPath, 'utf8')) as { ownerToken?: unknown }
+    if (parsed?.ownerToken === ownerToken) await rm(lockPath, { force: true })
+  } catch {
+    // Lock already removed or replaced by another owner.
+  }
 }
 
 async function withBridgeLock<T>(dir: string, fn: () => Promise<T>): Promise<T> {
   await mkdir(dir, { recursive: true, mode: 0o700 })
   const lockPath = join(dir, LOCK_FILE)
-  const payload = JSON.stringify({ pid: process.pid, startedAt: Date.now() })
-  let acquired = false
+  const ownerToken = randomUUID()
+  const payload = JSON.stringify({ ownerToken, pid: process.pid, startedAt: Date.now() })
+  let lockAcquired = false
   for (let attempt = 1; attempt <= 25; attempt++) {
     try {
       const handle = await open(lockPath, 'wx', 0o600)
@@ -111,7 +153,7 @@ async function withBridgeLock<T>(dir: string, fn: () => Promise<T>): Promise<T> 
       } finally {
         await handle.close()
       }
-      acquired = true
+      lockAcquired = true
       break
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
@@ -122,33 +164,35 @@ async function withBridgeLock<T>(dir: string, fn: () => Promise<T>): Promise<T> 
       await new Promise((resolve) => setTimeout(resolve, Math.min(20 * attempt, 60)))
     }
   }
-  if (!acquired) throw new Error('代理出口桥接锁等待超时，请重试')
+  if (!lockAcquired) throw new Error('代理出口桥接锁等待超时，请重试')
   try {
     return await fn()
   } finally {
-    await rm(lockPath, { force: true })
+    if (lockAcquired) await releaseLockIfOwned(lockPath, ownerToken)
   }
 }
 
 function cleanupDescriptorLocked(lockPath: string, descriptorPath: string, instanceId: string): void {
+  const ownerToken = randomUUID()
   let fd: number | null = null
+  let lockAcquired = false
   try {
     try {
       fd = openSync(lockPath, 'wx', 0o600)
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'EEXIST') return
+      if (!isLockStaleSync(lockPath)) return
       try {
-        const info = statSync(lockPath)
-        if (Date.now() - info.mtimeMs <= LOCK_STALE_MS) return
         unlinkSync(lockPath)
         fd = openSync(lockPath, 'wx', 0o600)
       } catch {
         return
       }
     }
-    writeSync(fd, JSON.stringify({ pid: process.pid, startedAt: Date.now() }))
+    writeSync(fd, JSON.stringify({ ownerToken, pid: process.pid, startedAt: Date.now() }))
     closeSync(fd)
     fd = null
+    lockAcquired = true
     const current = JSON.parse(readFileSync(descriptorPath, 'utf8'))
     if (current && current.instanceId === instanceId) unlinkSync(descriptorPath)
   } catch {
@@ -157,7 +201,7 @@ function cleanupDescriptorLocked(lockPath: string, descriptorPath: string, insta
     if (fd !== null) {
       try { closeSync(fd) } catch { /* ignore */ }
     }
-    try { unlinkSync(lockPath) } catch { /* ignore */ }
+    if (lockAcquired) releaseLockIfOwnedSync(lockPath, ownerToken)
   }
 }
 
@@ -241,45 +285,81 @@ function parseTarget(json: string): NativeTarget | null {
   }
 }
 
+function readBoundedBody(
+  request: http.IncomingMessage
+): Promise<{ kind: 'ok'; body: string; bytes: number } | { kind: 'too-large' } | { kind: 'error' }> {
+  return new Promise((resolveRead) => {
+    const chunks: Buffer[] = []
+    let receivedBytes = 0
+    let tooLarge = false
+    let settled = false
+    const finish = (
+      outcome: { kind: 'ok'; body: string; bytes: number } | { kind: 'too-large' } | { kind: 'error' }
+    ) => {
+      if (settled) return
+      settled = true
+      resolveRead(outcome)
+    }
+    request.on('data', (chunk: Buffer | string) => {
+      const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+      receivedBytes += buffer.length
+      if (receivedBytes > MAX_BODY_BYTES) {
+        if (!tooLarge) {
+          tooLarge = true
+          chunks.length = 0
+          finish({ kind: 'too-large' })
+        }
+        return
+      }
+      if (!tooLarge) chunks.push(buffer)
+    })
+    request.once('end', () => {
+      if (!tooLarge) {
+        finish({ kind: 'ok', body: Buffer.concat(chunks, receivedBytes).toString('utf8'), bytes: receivedBytes })
+      }
+    })
+    request.once('error', () => finish({ kind: 'error' }))
+  })
+}
+
 async function respond(
   request: http.IncomingMessage, response: http.ServerResponse, key: string,
   seenNonces: Map<string, number>, maxNonces: number, resolve: ResolveNative
 ) {
-  const length = Number(request.headers['content-length'])
+  const hasContentLength = request.headers['content-length'] !== undefined
+  const length = hasContentLength ? Number(request.headers['content-length']) : null
+  const isChunked = request.headers['transfer-encoding'] !== undefined
   const nonce = request.headers['x-egress-nonce']
   if (request.method !== 'POST' || request.url !== '/native/route' ||
-      request.headers['transfer-encoding'] !== undefined ||
-      !Number.isInteger(length) || length < 1 ||
+      (hasContentLength && (!Number.isInteger(length) || length! < 1)) ||
+      (!hasContentLength && !isChunked) ||
       typeof nonce !== 'string' || !/^[a-f0-9]{48}$/.test(nonce)) {
     response.writeHead(400, { connection: 'close' }).end()
     return
   }
-  if (length > MAX_BODY_BYTES) {
-    response.writeHead(413, { connection: 'close', 'content-type': 'application/json' })
-      .end(JSON.stringify({ error: 'payload-too-large' }))
+  if (hasContentLength && length! > MAX_BODY_BYTES) {
+    await new Promise<void>((resolveEnd) => {
+      response.writeHead(413, { connection: 'close', 'content-type': 'application/json' })
+      response.end(JSON.stringify({ error: 'payload-too-large' }), () => resolveEnd())
+    })
     request.resume()
     return
   }
-  const chunks: Buffer[] = []
-  let receivedBytes = 0
-  for await (const chunk of request) {
-    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
-    receivedBytes += buffer.length
-    if (receivedBytes > MAX_BODY_BYTES) {
-      if (!response.headersSent && !response.destroyed) {
+  const read = await readBoundedBody(request)
+  if (read.kind === 'too-large') {
+    if (!response.headersSent && !response.destroyed) {
+      await new Promise<void>((resolveEnd) => {
         response.writeHead(413, { connection: 'close', 'content-type': 'application/json' })
-          .end(JSON.stringify({ error: 'payload-too-large' }))
-      }
-      request.resume()
-      return
+        response.end(JSON.stringify({ error: 'payload-too-large' }), () => resolveEnd())
+      })
     }
-    chunks.push(buffer)
-  }
-  if (receivedBytes !== length) {
-    response.writeHead(400, { connection: 'close' }).end()
     return
   }
-  const body = Buffer.concat(chunks, receivedBytes).toString('utf8')
+  if (read.kind === 'error' || read.bytes < 1 || (hasContentLength && read.bytes !== length)) {
+    if (!response.headersSent && !response.destroyed) response.writeHead(400, { connection: 'close' }).end()
+    return
+  }
+  const body = read.body
   if (!matchesMac(request.headers['x-egress-mac'], sign(key, 'request', nonce, body))) {
     response.writeHead(403, { connection: 'close' }).end()
     return

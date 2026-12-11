@@ -1,5 +1,5 @@
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
-import { selectSocketBaseDir } from './broker.mjs'
+import { assertValidSocketPath, selectSocketBaseDir } from './broker.mjs'
 import { parsePolicy, selectRoute } from './policy.mjs'
 import { hopHeaders } from './upstream.mjs'
 import * as worker from './worker.mjs'
@@ -90,9 +90,14 @@ test('hopHeaders strips array connection headers and mixed-case hop-by-hop keys'
   assert.deepEqual(cleaned, { 'Content-Type': 'application/json' })
 })
 
-test('selectSocketBaseDir falls back to /tmp when UTF-8 sun_path exceeds 107 bytes', () => {
+test('selectSocketBaseDir and assertValidSocketPath enforce 107-byte UTF-8 sun_path budget', () => {
   assert.equal(selectSocketBaseDir('/tmp/short'), '/tmp/short')
   // 28 Chinese characters = 84 UTF-8 bytes; with /orca-egress-XXXXXX/cli-999999.sock (36 bytes) > 107 bytes.
   const multiByteDir = '/' + '测试目录'.repeat(7)
   assert.equal(selectSocketBaseDir(multiByteDir), '/tmp')
+  assert.equal(assertValidSocketPath('/tmp/orca-egress-abcdef/cli-1.sock'), '/tmp/orca-egress-abcdef/cli-1.sock')
+  assert.throws(
+    () => assertValidSocketPath(multiByteDir + '/orca-egress-abcdef/cli-1234567890.sock'),
+    /Unix domain socket limit/
+  )
 })

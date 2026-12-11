@@ -1,4 +1,3 @@
-import { existsSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import http from 'node:http'
 import { tmpdir } from 'node:os'
@@ -8,7 +7,7 @@ import { BRIDGE_DIR, BRIDGE_FILE } from './native-launcher.mjs'
 import { samplePolicy, sampleSnapshot } from './panel.check.ts'
 import { FAILURE_LIFETIME, health, parsePolicy } from './policy'
 import { probeExit, probeExitDetailed } from './probe'
-import activateDefault, { activateWith, deactivate, isTestEnvironment, resolveBridgeProfile } from './worker'
+import activateDefault, { activateWith, deactivate, isStrictlyInside, isTestEnvironment, resolveBridgeProfile } from './worker'
 
 const marker = 'HTTP_PROXY'
 const ipByRoute = Object.fromEntries(samplePolicy.exits.map(({ url, expectedIp }) => [url, expectedIp]))
@@ -200,9 +199,11 @@ test('default activate never overwrites host native-bridge.json or launcher.mjs 
   const bridgeDir = join(fakeHostProfile, BRIDGE_DIR)
   const descriptorPath = join(bridgeDir, BRIDGE_FILE)
   const launcherPath = join(bridgeDir, 'launcher.mjs')
-  const sentinel = JSON.stringify({ version: 1, port: 49999, key: 'a'.repeat(64), pid: 999999, instanceId: 'host-sentinel' })
+  const descriptorSentinel = JSON.stringify({ version: 1, port: 49999, key: 'a'.repeat(64), pid: 999999, instanceId: 'host-sentinel' })
+  const launcherSentinel = '// host-launcher-sentinel\n'
   await mkdir(bridgeDir, { recursive: true })
-  await writeFile(descriptorPath, sentinel, 'utf8')
+  await writeFile(descriptorPath, descriptorSentinel, 'utf8')
+  await writeFile(launcherPath, launcherSentinel, 'utf8')
   const prevProfile = process.env.ORCA_USER_DATA_PATH
   const prevTestFlag = process.env.ORCA_PLUGIN_TEST
   const prevOverride = process.env.ORCA_EGRESS_BRIDGE_DIR
@@ -210,17 +211,27 @@ test('default activate never overwrites host native-bridge.json or launcher.mjs 
   try {
     process.env.ORCA_USER_DATA_PATH = fakeHostProfile
     process.env.ORCA_PLUGIN_TEST = '1'
-    // Even if ORCA_EGRESS_BRIDGE_DIR points to or inside ORCA_USER_DATA_PATH, test mode must refuse it.
+    // Bare tmpdir() root must be rejected; override nested in ORCA_USER_DATA_PATH must also be rejected.
+    process.env.ORCA_EGRESS_BRIDGE_DIR = tmpdir()
+    assert.equal(resolveBridgeProfile(), undefined)
     process.env.ORCA_EGRESS_BRIDGE_DIR = join(fakeHostProfile, 'nested')
     assert.equal(resolveBridgeProfile(), undefined)
+    // Directory names starting with '..' (like '..foo') inside tmpdir() are valid children, not parent traversal.
+    const dotDotSibling = join(tmpdir(), '..egress-test-dir')
+    assert.equal(isStrictlyInside(tmpdir(), dotDotSibling), true)
+    assert.equal(isStrictlyInside(tmpdir(), tmpdir()), false)
     assert.equal(isTestEnvironment({ NODE_ENV: 'test' }, []), false)
     assert.equal(isTestEnvironment(), true)
 
     worker = await mountWorker({ default: activateDefault, deactivate }, { host: mockHost() })
-    assert.equal(await readFile(descriptorPath, 'utf8'), sentinel)
-    assert.equal(existsSync(launcherPath), false)
+    assert.equal(await readFile(descriptorPath, 'utf8'), descriptorSentinel)
+    assert.equal(await readFile(launcherPath, 'utf8'), launcherSentinel)
   } finally {
-    await worker?.deactivate()
+    try {
+      await worker?.deactivate()
+    } catch {
+      // Ensure environment variables and temporary directory are always restored.
+    }
     if (prevProfile === undefined) delete process.env.ORCA_USER_DATA_PATH
     else process.env.ORCA_USER_DATA_PATH = prevProfile
     if (prevTestFlag === undefined) delete process.env.ORCA_PLUGIN_TEST

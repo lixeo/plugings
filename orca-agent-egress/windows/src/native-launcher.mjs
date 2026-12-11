@@ -129,8 +129,10 @@ async function routeRequest(profile, target) {
 
 export async function launchOverlay(profile, agent, lookupBot = currentBot) {
   let decision = await routeRequest(profile, { agent })
+  if (!decision || typeof decision !== 'object') throw new Error('代理出口插件返回了无效的环境配置')
   if (decision.kind === 'identify-bot') {
     decision = await routeRequest(profile, { agent, botId: await lookupBot() })
+    if (!decision || typeof decision !== 'object') throw new Error('代理出口插件返回了无效的环境配置')
   }
   if (decision.kind === 'deny') throw new Error(decision.reason)
   if (decision.kind !== 'allow' || typeof decision.env !== 'object' || decision.env === null ||

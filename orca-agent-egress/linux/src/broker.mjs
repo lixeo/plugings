@@ -16,6 +16,13 @@ export function selectSocketBaseDir(candidateTmpDir = tmpdir()) {
   return Buffer.byteLength(samplePath, 'utf8') <= MAX_SUN_PATH_BYTES ? candidateTmpDir : '/tmp'
 }
 
+export function assertValidSocketPath(socketPath) {
+  if (Buffer.byteLength(socketPath, 'utf8') > MAX_SUN_PATH_BYTES) {
+    throw new Error('The egress broker socket path exceeds the Unix domain socket limit.')
+  }
+  return socketPath
+}
+
 function unavailable(response) {
   response.writeHead(503, { connection: 'close', 'content-type': 'text/plain' })
   response.end('Agent egress is blocked. Open Agent egress status in Orca.\n')
@@ -113,7 +120,12 @@ export class EgressBroker {
     this.#directory ??= mkdtempSync(join(socketBase, 'orca-egress-'))
     const id = `cli-${++this.#nextSession}`
     const bindingId = randomUUID()
-    const path = join(this.#directory, `${id}.sock`)
+    let path = join(this.#directory, `${id}.sock`)
+    if (Buffer.byteLength(path, 'utf8') > MAX_SUN_PATH_BYTES && !this.#directory.startsWith('/tmp/')) {
+      this.#directory = mkdtempSync(join('/tmp', 'orca-egress-'))
+      path = join(this.#directory, `${id}.sock`)
+    }
+    assertValidSocketPath(path)
     const server = http.createServer({ headersTimeout: 5000, requestTimeout: 30000 })
     server.maxConnections = 66
     const session = { id, bindingId, identity, onClose, server, connections: new Set(), transfers: new Set() }
@@ -318,11 +330,21 @@ export class EgressBroker {
     const { transfer, close, fail } = this.#transfer(session, route, request.socket)
     response.once('close', close)
     request.once('error', close)
+    let responseStarted = false
+    const abortResponseAndVerify = () => {
+      if (transfer.controller.signal.aborted) return
+      close()
+      if (!response.destroyed) response.destroy()
+      if (!route.check) void this.#check(route, { background: true })
+    }
     const outgoing = proxyRequest(route.upstream, {
       method: request.method, path: target.href, signal: transfer.controller.signal,
       headers: { ...hopHeaders(request.headers), host: target.host, connection: 'close' },
     })
-    outgoing.once('error', fail)
+    outgoing.once('error', (error) => {
+      if (responseStarted) abortResponseAndVerify()
+      else fail(error)
+    })
     const deadline = setTimeout(() => {
       close()
       if (!response.headersSent && !response.destroyed) {
@@ -337,17 +359,13 @@ export class EgressBroker {
     outgoing.once('close', () => clearTimeout(deadline))
     outgoing.once('response', (incoming) => {
       clearTimeout(deadline)
-      incoming.once('error', () => {
-        if (transfer.controller.signal.aborted) return
-        close()
-        if (!response.destroyed) response.destroy()
-        if (!route.check) void this.#check(route, { background: true })
-      })
       if (incoming.statusCode === 407) {
         fail(proxyError(incoming.statusCode))
         incoming.destroy()
         return
       }
+      responseStarted = true
+      incoming.once('error', abortResponseAndVerify)
       if ([502, 503, 504].includes(incoming.statusCode) && !route.check) {
         void this.#check(route, { background: true })
       }

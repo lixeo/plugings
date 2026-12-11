@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process'
-import { existsSync } from 'node:fs'
+import { existsSync, realpathSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, isAbsolute, join, relative, resolve as resolvePath } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative, resolve as resolvePath, sep } from 'node:path'
 import { promisify } from 'node:util'
 import type { OrcaWorkerApi } from 'orca/worker'
 import { startNativeBridge } from './native-bridge'
@@ -336,11 +336,34 @@ export function activateWith(orca: OrcaWorkerApi, dependencies: Partial<Dependen
   return () => { stopped = true; clearInterval(timer); bridge?.close() }
 }
 
-function isSameOrWithin(base: string, target: string): boolean {
-  const normBase = process.platform === 'win32' ? resolvePath(base).toLowerCase() : resolvePath(base)
-  const normTarget = process.platform === 'win32' ? resolvePath(target).toLowerCase() : resolvePath(target)
-  const rel = relative(normBase, normTarget)
-  return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel))
+function canonicalizePhysicalPath(target: string): string {
+  let current = resolvePath(target)
+  const tail: string[] = []
+  while (true) {
+    try {
+      const realBase = realpathSync(current)
+      const full = tail.length ? join(realBase, ...tail.reverse()) : realBase
+      return process.platform === 'win32' ? full.toLowerCase() : full
+    } catch {
+      const parent = dirname(current)
+      if (parent === current) {
+        const full = tail.length ? join(current, ...tail.reverse()) : current
+        return process.platform === 'win32' ? full.toLowerCase() : full
+      }
+      tail.push(basename(current))
+      current = parent
+    }
+  }
+}
+
+export function isSameOrInside(parent: string, child: string): boolean {
+  const rel = relative(canonicalizePhysicalPath(parent), canonicalizePhysicalPath(child))
+  return rel === '' || (rel !== '..' && !rel.startsWith('..' + sep) && !isAbsolute(rel))
+}
+
+export function isStrictlyInside(parent: string, child: string): boolean {
+  const rel = relative(canonicalizePhysicalPath(parent), canonicalizePhysicalPath(child))
+  return rel !== '' && rel !== '..' && !rel.startsWith('..' + sep) && !isAbsolute(rel)
 }
 
 export function isTestEnvironment(
@@ -362,8 +385,8 @@ export function resolveBridgeProfile(
   const userData = env.ORCA_USER_DATA_PATH?.trim()
   if (isTestEnvironment(env, execArgv)) {
     if (!overrideDir || !isAbsolute(overrideDir)) return undefined
-    if (!isSameOrWithin(tmpdir(), overrideDir)) return undefined
-    if (userData && isAbsolute(userData) && isSameOrWithin(userData, overrideDir)) return undefined
+    if (!isStrictlyInside(tmpdir(), overrideDir)) return undefined
+    if (userData && isAbsolute(userData) && isSameOrInside(userData, overrideDir)) return undefined
     return overrideDir
   }
   if (overrideDir && isAbsolute(overrideDir)) return overrideDir
