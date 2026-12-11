@@ -2,7 +2,13 @@
 // error-state switch-to-all recovery, __all__ scope namespace isolation, and hiding disk bot commands when CLI unavailable/empty.
 import { afterEach, assert, hostError, mockHost, mount, stored, test, type TestPanel } from 'orca/testing'
 import * as panel from './panel'
-import type { ComplianceAudit, HubEntryDetail, HubOverview, UsageMetrics } from './protocol'
+import type {
+  ComplianceAudit,
+  HubEntryDetail,
+  HubOverview,
+  SkillGovernanceInventory,
+  UsageMetrics
+} from './protocol'
 
 let view: TestPanel | undefined
 afterEach(async () => {
@@ -51,6 +57,43 @@ const usageFixture: UsageMetrics = {
   globalSkillsThreshold: 30,
   globalSkillsWarning: false,
   skillsDir: 'C:/tmp/skills',
+  refreshedAt: 1796890000000
+}
+
+const emptySkillsFixture: SkillGovernanceInventory = {
+  paths: {
+    globalSkillsLabel: '~/.agents/skills',
+    aliasDirLabels: [],
+    vaultLabel: '~/.orca/skill-vault',
+    botsLabel: '~/.orca/bots'
+  },
+  vaultManifestRevision: 0,
+  pendingVaultOperations: [],
+  retainedVaultSkills: [],
+  tokenEstimateNote: '元数据库存估算口径：Math.round(nonCjk / 4 + cjk)',
+  healthyLimit: 12,
+  warnLimit: 30,
+  healthStatus: 'healthy',
+  globalCount: 0,
+  vaultCount: 0,
+  globalEstimatedTokens: 0,
+  vaultEstimatedTokens: 0,
+  savedEstimatedTokens: 0,
+  categoryCounts: {
+    'pstack-principle': 0,
+    'pstack-workflow': 0,
+    'orca-bundled': 0,
+    'bot-discipline': 0,
+    custom: 0
+  },
+  globalSkills: [],
+  vaultSkills: [],
+  profiles: {
+    'group-common': ['bots-group-context-discipline'],
+    builder: ['bots-group-context-discipline', 'typescript-best-practices', 'tdd']
+  },
+  activeBotCheckAvailable: false,
+  bots: [],
   refreshedAt: 1796890000000
 }
 
@@ -187,7 +230,8 @@ test('P1-10: byte-trimmed 9-entry scope shows next page, irregular offset stack 
           mcpServerPath: 'C:/repo/mcp/server.mjs',
           registerCommandExample: "orca bot tools add 'node' --name bots-context-hub --bot '<bot>' --environment local",
           refreshedAt: 1
-        }) satisfies ComplianceAudit
+        }) satisfies ComplianceAudit,
+      'skills.inventory': () => emptySkillsFixture
     }
   })
 
@@ -282,7 +326,8 @@ test('Round-4: persisted selectedScope v2 migration (all / scope:long9 / __all__
             mcpServerPath: 'C:/repo/mcp/server.mjs',
             registerCommandExample: "orca bot tools add 'node' --name bots-context-hub --bot '<bot>' --environment local",
             refreshedAt: 1
-          }) satisfies ComplianceAudit
+          }) satisfies ComplianceAudit,
+        'skills.inventory': () => emptySkillsFixture
       }
     })
 
@@ -333,6 +378,332 @@ test('Round-4: persisted selectedScope v2 migration (all / scope:long9 / __all__
   assert.ok(view.find({ text: '上一批' }))
   await view.press({ text: '回到首批' })
   assert.ok(view.find({ text: 'ctx://all/item-0' }))
+  assert.deepEqual(view.errors, [])
+  assert.deepEqual(view.warnings, [])
+  assert.deepEqual(view.refusals, [])
+})
+
+test('v0.2.0 Tab 4: dry-run previewToken before archive confirm, role projection confirm, and multi-tab fault isolation', async () => {
+  const archiveTokens: string[] = []
+  const projectionTokens: string[] = []
+  const maintenanceTokens: string[] = []
+  const targetHandles: string[] = []
+  let expiresAt = Date.now() + 300_000
+
+  const skillsInv: SkillGovernanceInventory = {
+    ...emptySkillsFixture,
+    healthStatus: 'warning',
+    globalCount: 14,
+    globalEstimatedTokens: 420,
+    categoryCounts: {
+      'pstack-principle': 1,
+      'pstack-workflow': 1,
+      'orca-bundled': 0,
+      'bot-discipline': 0,
+      custom: 0
+    },
+    pendingVaultOperations: [{ skillId: 'fixture-pending', action: 'archive', phase: 'retry', canExit: true }],
+    globalSkills: [
+      {
+        skillId: 'principle-fix-root-causes',
+        name: 'principle-fix-root-causes',
+        description: 'Fix root causes',
+        source: 'global',
+        category: 'pstack-principle',
+        sha256: 'abc',
+        charCount: 400,
+        sectionCount: 2,
+        hasReferences: false,
+        hasScripts: false,
+        estimatedMetadataTokens: 25,
+        aliasCount: 1,
+        aliasLabels: ['~/.claude/skills/principle-fix-root-causes'],
+        upstreamVersion: '1.0.0',
+        upstreamCommit: null,
+        updatedAt: 1
+      }
+    ],
+    activeBotCheckAvailable: true,
+    bots: [
+      {
+        botHandle: 'bot-fixture-builder',
+        displayName: 'Builder-Bot',
+        activeInOrca: true,
+        profile: null,
+        pendingAction: null,
+        canExitPending: false,
+        retainedSkills: [],
+        registeredManagedCount: 0,
+        manifestRevision: 0,
+        managedSkills: [],
+        manualSkills: ['typescript-best-practices']
+      }
+    ]
+  }
+
+  const host = mockHost({
+    requests: {
+      'hub.overview': () =>
+        ({
+          dbPath: 'C:/tmp/hub.sqlite',
+          dbExists: true,
+          scopeFilter: null,
+          scopes: ['demo'],
+          ssots: [],
+          entries: [
+            {
+              handle: 'ctx://demo/item-1',
+              scope: 'demo',
+              key: 'item-1',
+              title: 'Demo Doc',
+              summary: 'Summary',
+              char_count: 100,
+              section_count: 1,
+              author_bot: null,
+              item_ref: null,
+              created_at: 1,
+              updated_at: 1,
+              estimated_saved_chars: 50
+            }
+          ],
+          entriesOffset: 0,
+          entriesLimit: 50,
+          entriesHasMore: false,
+          entriesNextOffset: null,
+          totalEntries: 1,
+          totalChars: 100,
+          estimatedSavedChars: 50,
+          phase1Files: [],
+          refreshedAt: 1
+        }) satisfies HubOverview,
+      'hub.entryDetail': (input: { handle: string }) => makeDetail(input.handle),
+      'metrics.usage': () => usageFixture,
+      'compliance.audit': () =>
+        ({
+          botsDir: 'C:/tmp/bots',
+          botsDirExists: true,
+          activeBotCheckAvailable: true,
+          totalBots: 1,
+          activeBots: 1,
+          compliantBots: 1,
+          bots: [],
+          mcpServerPath: 'C:/repo/mcp/server.mjs',
+          registerCommandExample: "orca bot tools add 'node' --name bots-context-hub --bot 'bot-builder-1' --environment local",
+          refreshedAt: 1
+        }) satisfies ComplianceAudit,
+      'skills.inventory': () => skillsInv,
+      'skills.previewMaintenance': () => ({
+        skillId: 'fixture-pending',
+        displayName: null,
+        mode: 'release' as const,
+        reason: null,
+        previewToken: 'tok-maintenance',
+        expiresAt: Date.now() + 300_000
+      }),
+      'skills.applyMaintenance': (input: { previewToken: string }) => {
+        maintenanceTokens.push(input.previewToken)
+        return { skillId: 'fixture-pending', mode: 'release' as const, retained: true }
+      },
+      'skills.previewArchive': (input: { skillIds: string[] }) => ({
+        dryRun: true as const,
+        previewToken: 'tok-arch-1',
+        expiresAt: Date.now() + 300_000,
+        manifestRevision: 0,
+        toArchive: input.skillIds.map((skillId) => ({
+          skillId,
+          cleanupOnly: false,
+          name: skillId,
+          category: 'pstack-principle' as const,
+          sha256: 'abc',
+          packageSha256: 'pkg-abc',
+          estimatedMetadataTokens: 25,
+          aliasLabels: [`~/.claude/skills/${skillId}`]
+        })),
+        aliasLinksToRemove: [
+          {
+            skillId: 'principle-fix-root-causes',
+            displayLabel: '~/.claude/skills/principle-fix-root-causes'
+          }
+        ],
+        conflicts: [],
+        estimatedSavedTokens: 25
+      }),
+      'skills.archive': (input: { previewToken: string }) => {
+        archiveTokens.push(input.previewToken)
+        return {
+          dryRun: false as const,
+          manifestRevision: 2,
+          archived: [
+            {
+              skillId: 'principle-fix-root-causes',
+              sha256: 'abc',
+              packageSha256: 'pkg-abc',
+              archivedAt: 2
+            }
+          ],
+          removedAliasLabels: ['~/.claude/skills/principle-fix-root-causes'],
+          items: [{ skillId: 'principle-fix-root-causes', status: 'committed' as const }],
+          conflicts: [],
+          errors: [],
+          cleanupPending: [],
+          estimatedSavedTokens: 25
+        }
+      },
+      'skills.previewProjection': (input: { botHandle: string; profileName?: string | null }) => {
+        targetHandles.push(input.botHandle)
+        return {
+          dryRun: true as const,
+          previewToken: 'tok-proj-1',
+          expiresAt,
+          botHandle: input.botHandle,
+          displayName: 'Builder-Bot',
+          profileName: input.profileName ?? null,
+          manifestRevision: 0,
+          toAdd: [{ skillId: 'tdd', source: 'global' as const, sha256: 'tdd1', packageSha256: 'pkg-tdd1' }],
+          toUpdate: [],
+          toKeep: [],
+          toRemove: [],
+          missing: [],
+          recovery: null,
+          manualConflicts: [
+            {
+              skillId: 'typescript-best-practices',
+              reason: 'manual_skill_conflict',
+              displayPath: 'skills/typescript-best-practices'
+            },
+            {
+              skillId: 'legacy-fixture',
+              reason: 'LEGACY_MANIFEST',
+              displayPath: 'skills/legacy-fixture'
+            }
+          ]
+        }
+      },
+      'skills.applyProjection': (input: { previewToken: string }) => {
+        projectionTokens.push(input.previewToken)
+        return {
+          dryRun: false as const,
+          botHandle: 'bot-fixture-builder',
+          displayName: 'Builder-Bot',
+          profileName: 'builder',
+          manifestRevision: 1,
+          added: ['tdd'],
+          updated: [],
+          removed: [],
+          missing: [],
+          items: [{ skillId: 'tdd', status: 'committed' as const }],
+          cleanupPending: [],
+          manualConflicts: [
+            {
+              skillId: 'typescript-best-practices',
+              reason: 'manual_skill_conflict',
+              displayPath: 'skills/typescript-best-practices'
+            }
+          ]
+        }
+      }
+    }
+  })
+
+  view = await mount(panel, { host, persisted: { plugin: { activeTab: stored('skills', 1) } } })
+
+  // 1. Quick-select principles + Dry-Run preview: MUST NOT call skills.archive yet!
+  await view.press({ text: '全部 principle-*' })
+  await view.press({ text: '预览归档 Diff' })
+  assert.equal(archiveTokens.length, 0)
+  assert.ok(view.find({ text: /Dry-Run 归档预览/ }))
+
+  // 2. Confirm archive -> sends bound previewToken
+  await view.press({ text: '确认归档到 Vault' })
+  assert.deepEqual(archiveTokens, ['tok-arch-1'])
+  assert.ok(view.find({ text: /已归档 1 项到 Vault/ }))
+
+  // 3. Role projection Dry-Run preview -> shows manual conflict -> Confirm sends bound previewToken
+  await view.press({ text: '预览投影 Diff' })
+  assert.equal(projectionTokens.length, 0)
+  assert.ok(view.find({ text: /typescript-best-practices（存在同名手工技能）/ }))
+  assert.ok(view.find({ text: /legacy-fixture（缺少可信的历史整树指纹/ }))
+  assert.deepEqual(targetHandles, ['bot-fixture-builder'])
+  assert.ok(!JSON.stringify(view.tree()).includes('bot-builder-1'))
+  await view.press({ text: '确认应用投影' })
+  assert.deepEqual(projectionTokens, ['tok-proj-1'])
+
+  expiresAt = 1
+  await view.press({ text: '预览投影 Diff' })
+  await view.press({ text: '确认应用投影' })
+  assert.deepEqual(projectionTokens, ['tok-proj-1'])
+  assert.ok(view.find({ text: /投影预览已过期/ }))
+
+  await view.press({ text: '预览退出事务' })
+  assert.deepEqual(maintenanceTokens, [])
+  assert.ok(view.find({ text: /维护预览 · fixture-pending/ }))
+  await view.press({ text: '确认维护' })
+  assert.deepEqual(maintenanceTokens, ['tok-maintenance'])
+  await view.unmount()
+
+  // 4. Multi-tab fault isolation: skills.inventory failure MUST NOT break Tab 1!
+  const faultHost = mockHost({
+    requests: {
+      'hub.overview': () =>
+        ({
+          dbPath: 'C:/tmp/hub.sqlite',
+          dbExists: true,
+          scopeFilter: null,
+          scopes: ['demo'],
+          ssots: [],
+          entries: [
+            {
+              handle: 'ctx://demo/item-1',
+              scope: 'demo',
+              key: 'item-1',
+              title: 'Healthy Tab 1 Entry',
+              summary: 'Summary',
+              char_count: 100,
+              section_count: 1,
+              author_bot: null,
+              item_ref: null,
+              created_at: 1,
+              updated_at: 1,
+              estimated_saved_chars: 50
+            }
+          ],
+          entriesOffset: 0,
+          entriesLimit: 50,
+          entriesHasMore: false,
+          entriesNextOffset: null,
+          totalEntries: 1,
+          totalChars: 100,
+          estimatedSavedChars: 50,
+          phase1Files: [],
+          refreshedAt: 1
+        }) satisfies HubOverview,
+      'hub.entryDetail': (input: { handle: string }) => makeDetail(input.handle),
+      'metrics.usage': () => usageFixture,
+      'compliance.audit': () =>
+        ({
+          botsDir: 'C:/tmp/bots',
+          botsDirExists: false,
+          activeBotCheckAvailable: false,
+          totalBots: 0,
+          activeBots: 0,
+          compliantBots: 0,
+          bots: [],
+          mcpServerPath: 'C:/repo/mcp/server.mjs',
+          registerCommandExample: "orca bot tools add 'node' --name bots-context-hub --bot '<bot>' --environment local",
+          refreshedAt: 1
+        }) satisfies ComplianceAudit,
+      'skills.inventory': () => {
+        throw hostError('action_failed', 'Tab 4 isolated boom')
+      }
+    }
+  })
+
+  view = await mount(panel, { host: faultHost, persisted: { plugin: { activeTab: stored('hub', 1) } } })
+  assert.ok(view.find({ text: 'ctx://demo/item-1' }))
+  await view.unmount()
+
+  view = await mount(panel, { host: faultHost, persisted: { plugin: { activeTab: stored('skills', 1) } } })
+  assert.ok(view.find({ text: /Skill 盘点加载失败/ }))
   assert.deepEqual(view.errors, [])
   assert.deepEqual(view.warnings, [])
   assert.deepEqual(view.refusals, [])

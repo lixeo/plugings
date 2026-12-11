@@ -3,6 +3,7 @@ import fs from 'node:fs'
 import process from 'node:process'
 import { fileURLToPath } from 'node:url'
 import {
+  codePointLength,
   createStoreError,
   DEFAULT_MAX_CHARS,
   HARD_MAX_CHARS,
@@ -18,12 +19,22 @@ import {
   MAX_SUMMARY_CHARS,
   MAX_TITLE_CHARS,
   openStore,
+  parseHandle,
   safeSliceRange
 } from './store.mjs'
 
+import {
+  getSkillContent,
+  MAX_REFERENCE_PATH_CHARS,
+  searchSkills,
+  SKILL_CATEGORIES,
+  SKILL_ID_RE,
+  validateReferencePathInput
+} from './skills-store.mjs'
+
 export const SERVER_INFO = {
   name: 'bots-context-hub',
-  version: '0.1.0'
+  version: '0.2.0'
 }
 
 export const SUPPORTED_PROTOCOL_VERSIONS = ['2025-06-18', '2024-11-05']
@@ -150,6 +161,89 @@ export const TOOLS = [
       required: ['scope', 'expected_version'],
       additionalProperties: false
     }
+  },
+  {
+    name: 'skill_search',
+    description:
+      'Search across archived Vault and Global skills by English keywords, Chinese/CJK literals, or category, returning compact metadata summaries without full SKILL.md bodies.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        query: {
+          type: 'string',
+          minLength: 1,
+          maxLength: MAX_QUERY_CHARS,
+          description: 'Search query (supports English keywords, Chinese/CJK literals, and skill IDs).'
+        },
+        source: {
+          type: 'string',
+          enum: ['all', 'vault', 'global'],
+          description: 'Optional inventory source filter (default "all").'
+        },
+        category: {
+          type: 'string',
+          enum: Array.from(SKILL_CATEGORIES),
+          description: 'Optional skill category filter.'
+        },
+        limit: {
+          type: 'integer',
+          minimum: 1,
+          maximum: 10,
+          description: 'Maximum hits to return (default 5, max 10).'
+        }
+      },
+      required: ['query'],
+      additionalProperties: false
+    }
+  },
+  {
+    name: 'skill_get',
+    description:
+      'Load a specific skill SKILL.md or references/<rel>.md file on demand from Vault or Global storage by 1-based section integer, heading keyword, or UTF-16 offset with hard output budget truncation.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        skill_id: {
+          type: 'string',
+          minLength: 1,
+          maxLength: 128,
+          pattern: SKILL_ID_RE.source,
+          description: 'Skill directory slug ID (e.g., "principle-fix-root-causes").'
+        },
+        source: {
+          type: 'string',
+          enum: ['auto', 'vault', 'global'],
+          description: 'Where to resolve the skill from (default "auto": vault first, then global).'
+        },
+        section: {
+          oneOf: [
+            { type: 'integer', minimum: 1, maximum: Number.MAX_SAFE_INTEGER },
+            { type: 'string', minLength: 1, maxLength: MAX_QUERY_CHARS }
+          ],
+          description: 'Optional 1-based section integer or heading keyword string.'
+        },
+        reference_path: {
+          type: 'string',
+          minLength: 1,
+          maxLength: MAX_REFERENCE_PATH_CHARS,
+          description: 'Optional relative Markdown path inside the skill references/ directory (e.g., "references/guide.md").'
+        },
+        offset: {
+          type: 'integer',
+          minimum: 0,
+          maximum: Number.MAX_SAFE_INTEGER,
+          description: 'Optional UTF-16 character offset within the document or selected section.'
+        },
+        max_chars: {
+          type: 'integer',
+          minimum: 1,
+          maximum: HARD_MAX_CHARS,
+          description: `Maximum characters to return (default ${DEFAULT_MAX_CHARS}, hard cap ${HARD_MAX_CHARS}).`
+        }
+      },
+      required: ['skill_id'],
+      additionalProperties: false
+    }
   }
 ]
 
@@ -171,7 +265,103 @@ function safeFallbackId(id) {
   return isValidMcpRequestId(id) ? id : null
 }
 
-export function callTool(store, name, args) {
+const SKILL_TOOL_ERROR_WHITELIST = Object.freeze({
+  SKILL_NOT_FOUND: 'Requested skill was not found.',
+  SECTION_NOT_FOUND: 'Requested section was not found.',
+  REFERENCE_NOT_FOUND: 'Requested reference file was not found.',
+  BUDGET_TOO_SMALL: 'Output budget is too small for the next Unicode code point.',
+  PATH_ESCAPE: 'Requested path escapes allowed skill storage boundary.',
+  SYMLINK_NOT_ALLOWED: 'Symlink entries are not allowed inside skill packages.',
+  INVALID_SKILL_PACKAGE: 'Skill package is incomplete or invalid.',
+  MANIFEST_CORRUPT: 'Skill package or manifest is corrupted.',
+  IO_ERROR: 'Skill storage read failed.',
+  RESPONSE_TOO_LARGE: 'Response exceeds wire frame budget.'
+})
+
+const SKILL_TOOL_NUMERIC_DETAILS = [
+  'section',
+  'total_sections',
+  'offset',
+  'requested_max_chars',
+  'min_required_chars'
+]
+
+const CONTEXT_TOOL_ERRORS = Object.freeze({
+  BUDGET_TOO_SMALL: 'Output budget is too small for the next Unicode code point.',
+  NOT_FOUND: 'Context entry was not found.',
+  READONLY_STORE: 'Context storage is read-only.',
+  SECTION_NOT_FOUND: 'Requested section was not found.',
+  VERSION_CONFLICT: 'SSOT version conflict.'
+})
+
+function safeContextLabel(value, maxChars) {
+  return typeof value === 'string' && value.length > 0 && value === value.trim() &&
+    codePointLength(value) <= maxChars && !/[\\\x00-\x1f\x7f]/.test(value) &&
+    !/(?:^|[\s"'`([{=])(?:~?\/(?:\S|$)|[a-z]:\/|file:\/)/i.test(value)
+}
+
+function safeContextScope(value) {
+  return safeContextLabel(value, MAX_SCOPE_CHARS) && !value.includes('/') && !/^[a-z]:$/i.test(value)
+}
+
+function safeContextHandle(value) {
+  try {
+    const { scope, key } = parseHandle(value)
+    return value === `ctx://${scope}/${key}` && safeContextScope(scope) && safeContextLabel(key, MAX_KEY_CHARS) &&
+      !key.split('/').some((part) => !part || part === '.' || part === '..' || /^[a-z]:$/i.test(part))
+  } catch {
+    return false
+  }
+}
+
+function buildSanitizedContextToolError(toolErr) {
+  const code = toolErr?.code
+  if (!Object.hasOwn(CONTEXT_TOOL_ERRORS, code)) {
+    return { error_code: 'TOOL_ERROR', message: 'Context storage operation failed.' }
+  }
+  const payload = { error_code: code, message: CONTEXT_TOOL_ERRORS[code] }
+  const details = toolErr.details
+  if (!isPlainObject(details)) return payload
+  if (safeContextHandle(details.handle)) payload.handle = details.handle
+  if (safeContextScope(details.scope)) payload.scope = details.scope
+  if (code === 'SECTION_NOT_FOUND' && safeContextLabel(details.section, MAX_QUERY_CHARS)) {
+    payload.section = details.section
+  }
+  for (const key of [...SKILL_TOOL_NUMERIC_DETAILS, 'expected_version', 'current_version']) {
+    if (Number.isSafeInteger(details[key]) && details[key] >= 0) payload[key] = details[key]
+  }
+  return payload
+}
+
+function buildSanitizedSkillToolErrorPayload(toolErr) {
+  const rawCode = typeof toolErr?.code === 'string' ? toolErr.code : ''
+  const code = Object.prototype.hasOwnProperty.call(SKILL_TOOL_ERROR_WHITELIST, rawCode)
+    ? rawCode
+    : 'IO_ERROR'
+  const payload = {
+    error_code: code,
+    message: SKILL_TOOL_ERROR_WHITELIST[code]
+  }
+  const details = toolErr?.details
+  if (code !== 'IO_ERROR' && isPlainObject(details)) {
+    if (typeof details.skill_id === 'string' && SKILL_ID_RE.test(details.skill_id)) payload.skill_id = details.skill_id
+    if (['auto', 'vault', 'global'].includes(details.source)) payload.source = details.source
+    for (const key of SKILL_TOOL_NUMERIC_DETAILS) {
+      if (Number.isSafeInteger(details[key]) && details[key] >= 0) payload[key] = details[key]
+    }
+    if (details.file_path === 'SKILL.md') payload.file_path = details.file_path
+    else if (typeof details.file_path === 'string' && details.file_path.startsWith('references/')) {
+      try {
+        payload.file_path = `references/${validateReferencePathInput(details.file_path)}`
+      } catch {
+        // Only valid logical reference paths belong on the wire.
+      }
+    }
+  }
+  return payload
+}
+
+export function callTool(store, name, args, skillOptions = undefined) {
   const safeArgs = args === undefined ? {} : args
   if (!isPlainObject(safeArgs)) {
     throw createStoreError('INVALID_PARAMS', 'Tool arguments must be a JSON object')
@@ -189,8 +379,12 @@ export function callTool(store, name, args) {
       return store.getSsot(safeArgs)
     case 'ctx_ssot_patch':
       return store.patchSsot(safeArgs)
+    case 'skill_search':
+      return searchSkills(safeArgs, skillOptions)
+    case 'skill_get':
+      return getSkillContent(safeArgs, skillOptions)
     default:
-      throw createStoreError('UNKNOWN_TOOL', `Unknown tool: ${name}`)
+      throw createStoreError('UNKNOWN_TOOL', 'Unknown tool.')
   }
 }
 
@@ -238,13 +432,18 @@ function fitToolResultToWireBudget(toolName, id, resultObj, useStructured, frami
     return encodeWireFrame(env, framing).length <= maxBytes
   }
 
-  if (toolName === 'ctx_get') {
+  if (toolName === 'ctx_get' || toolName === 'skill_get') {
     const working = { ...resultObj }
-    // First shrink sections/summary if they alone consume too much budget.
+    // First shrink sections/summary/description if they alone consume too much budget.
     if (!fits({ ...working, text: '' })) {
       working.sections = []
       working.sections_truncated = working.total_sections > 0
-      working.summary = ''
+      if (toolName === 'ctx_get') {
+        working.summary = ''
+      } else {
+        working.description = ''
+        working.references = []
+      }
     }
     const origText = String(working.text || '')
     let lo = 0
@@ -259,7 +458,7 @@ function fitToolResultToWireBudget(toolName, id, resultObj, useStructured, frami
         returned_chars: sliced.length,
         truncated: true,
         next_offset: nextOff,
-        truncation_notice: `Truncated to fit wire budget (${sliced.length} of ${working.section_chars} chars shown). Call ctx_get with offset=${nextOff} to continue.`
+        truncation_notice: `Truncated to fit wire budget (${sliced.length} of ${working.section_chars} chars shown). Call ${toolName} with offset=${nextOff} to continue.`
       }
       if (fits(cand)) {
         lo = mid
@@ -268,14 +467,37 @@ function fitToolResultToWireBudget(toolName, id, resultObj, useStructured, frami
       }
     }
     const finalText = safeSliceRange(origText, 0, lo).text
-    const nextOff = working.offset + finalText.length
+    const nextEnd = working.offset + finalText.length
+    const hasMore = nextEnd < working.section_chars
+
+    if (hasMore && finalText.length === 0) {
+      const nextCodePoint = origText.length > 0 ? origText.codePointAt(0) : undefined
+      const minRequired = nextCodePoint !== undefined && nextCodePoint > 0xffff ? 2 : 1
+      const errPayload = {
+        error_code: 'BUDGET_TOO_SMALL',
+        message: `Wire frame budget of ${maxBytes} bytes cannot fit the next Unicode code point at offset ${working.offset}`,
+        offset: working.offset,
+        min_required_chars: minRequired
+      }
+      const errResult = {
+        isError: true,
+        content: [{ type: 'text', text: JSON.stringify(errPayload) }]
+      }
+      if (useStructured) {
+        errResult.structuredContent = errPayload
+      }
+      return { jsonrpc: '2.0', id, result: errResult }
+    }
+
     const finalObj = {
       ...working,
       text: finalText,
       returned_chars: finalText.length,
-      truncated: true,
-      next_offset: nextOff,
-      truncation_notice: `Truncated to fit wire budget (${finalText.length} of ${working.section_chars} chars shown). Call ctx_get with offset=${nextOff} to continue.`
+      truncated: hasMore,
+      next_offset: hasMore ? nextEnd : null,
+      truncation_notice: hasMore
+        ? `Truncated to fit wire budget (${finalText.length} of ${working.section_chars} chars shown). Call ${toolName} with offset=${nextEnd} to continue.`
+        : null
     }
     return buildToolSuccessEnvelope(id, finalObj, useStructured)
   }
@@ -329,7 +551,7 @@ function fitToolResultToWireBudget(toolName, id, resultObj, useStructured, frami
     }
   }
 
-  if (toolName === 'ctx_search') {
+  if (toolName === 'ctx_search' || toolName === 'skill_search') {
     const hits = Array.isArray(resultObj.hits) ? resultObj.hits.slice() : []
     while (hits.length > 1) {
       hits.pop()
@@ -337,7 +559,10 @@ function fitToolResultToWireBudget(toolName, id, resultObj, useStructured, frami
       if (fits(cand)) return buildToolSuccessEnvelope(id, cand, useStructured)
     }
     if (hits.length === 1) {
-      const single = { ...hits[0], snippet: safeSliceRange(String(hits[0].snippet || ''), 0, 120).text }
+      const single =
+        toolName === 'ctx_search'
+          ? { ...hits[0], snippet: safeSliceRange(String(hits[0].snippet || ''), 0, 120).text }
+          : { ...hits[0], description: safeSliceRange(String(hits[0].description || ''), 0, 120).text }
       const cand = { ...resultObj, hits: [single], count: 1, truncated_by_budget: true }
       if (fits(cand)) return buildToolSuccessEnvelope(id, cand, useStructured)
     }
@@ -526,7 +751,7 @@ export function handleJsonRpcMessage(store, message, session = createSessionStat
           }
         }
         try {
-          const result = callTool(store, toolName, toolArgs ?? {})
+          const result = callTool(store, toolName, toolArgs ?? {}, options.skillStoreOptions)
           const useStructured = supportsStructuredContent(session.negotiatedProtocolVersion)
           return fitToolResultToWireBudget(
             toolName,
@@ -538,22 +763,21 @@ export function handleJsonRpcMessage(store, message, session = createSessionStat
           )
         } catch (toolErr) {
           const code = toolErr?.code
+          const isSkillTool = toolName === 'skill_search' || toolName === 'skill_get'
           if (code === 'UNKNOWN_TOOL' || code === 'INVALID_PARAMS') {
             return {
               jsonrpc: '2.0',
               id,
               error: {
                 code: -32602,
-                message: toolErr instanceof Error ? toolErr.message : String(toolErr),
-                ...(toolErr?.details ? { data: toolErr.details } : {})
+                message: isSkillTool ? 'Invalid skill tool arguments.'
+                  : code === 'UNKNOWN_TOOL' ? 'Unknown tool.' : 'Invalid context tool arguments.'
               }
             }
           }
-          const errPayload = {
-            error_code: typeof code === 'string' ? code : 'TOOL_ERROR',
-            message: toolErr instanceof Error ? toolErr.message : String(toolErr),
-            ...(toolErr?.details && typeof toolErr.details === 'object' ? toolErr.details : {})
-          }
+          const errPayload = isSkillTool
+            ? buildSanitizedSkillToolErrorPayload(toolErr)
+            : buildSanitizedContextToolError(toolErr)
           const errResult = {
             isError: true,
             content: [{ type: 'text', text: JSON.stringify(errPayload) }]
@@ -572,16 +796,16 @@ export function handleJsonRpcMessage(store, message, session = createSessionStat
         return {
           jsonrpc: '2.0',
           id,
-          error: { code: -32601, message: `Method not found: ${method}` }
+          error: { code: -32601, message: 'Method not found.' }
         }
     }
-  } catch (err) {
+  } catch {
     return {
       jsonrpc: '2.0',
       id,
       error: {
         code: -32603,
-        message: err instanceof Error ? err.message : String(err)
+        message: 'Internal server error.'
       }
     }
   }
@@ -643,7 +867,7 @@ function parseStrictContentLengthHeaders(headerBuf) {
     const rawName = line.slice(0, colonIdx)
     const name = trimHorizontalWs(rawName).toLowerCase()
     if (!/^[!#$%&'*+\-.^_`|~0-9a-z]+$/.test(name)) {
-      return { ok: false, error: `Invalid header field name: "${rawName}"` }
+      return { ok: false, error: 'Invalid header field name' }
     }
     const value = trimHorizontalWs(line.slice(colonIdx + 1))
     if (name === 'content-length') {
@@ -652,16 +876,16 @@ function parseStrictContentLengthHeaders(headerBuf) {
       }
       sawContentLength = true
       if (!/^\d+$/.test(value)) {
-        return { ok: false, error: `Invalid Content-Length header value: "${value}"` }
+        return { ok: false, error: 'Invalid Content-Length header value' }
       }
       const num = Number(value)
       if (!Number.isSafeInteger(num) || num < 0) {
-        return { ok: false, error: `Out-of-range Content-Length: "${value}"` }
+        return { ok: false, error: 'Out-of-range Content-Length' }
       }
       if (num > MAX_FRAME_BYTES) {
         return {
           ok: false,
-          error: `Frame size ${num} bytes exceeds hard limit of ${MAX_FRAME_BYTES} bytes`
+          error: `Frame size exceeds hard limit of ${MAX_FRAME_BYTES} bytes`
         }
       }
       contentLength = num
@@ -712,7 +936,9 @@ export function startStdioServer(options = {}) {
   const input = options.input ?? process.stdin
   const output = options.output ?? process.stdout
   const maxResponseFrameBytes = options.maxResponseFrameBytes ?? MAX_RESPONSE_FRAME_BYTES
+  const skillStoreOptions = options.skillStoreOptions
   const onFatalClose = typeof options.onFatalClose === 'function' ? options.onFatalClose : null
+  const onDiagnostic = typeof options.onDiagnostic === 'function' ? options.onDiagnostic : null
   const store = options.store ?? openStore({ dbPath: options.dbPath })
   const ownsStore = !options.store
   const session = createSessionState()
@@ -723,22 +949,46 @@ export function startStdioServer(options = {}) {
   let eofSeen = false
   let failClosedMode = false
   let closed = false
+  let fatalReported = false
+  let transportFailed = false
+
+  function diagnostic(message) {
+    try { onDiagnostic?.(message) } catch { /* Diagnostics must not interrupt shutdown. */ }
+  }
+
+  function notifyFatal(code) {
+    if (fatalReported) return
+    fatalReported = true
+    try { onFatalClose?.(code) } catch { diagnostic('Context Hub shutdown callback failed.') }
+  }
+
+  function transportFailure(message) {
+    if (transportFailed) return
+    transportFailed = true
+    diagnostic(message)
+    close()
+    notifyFatal(1)
+  }
+
+  const onInputError = () => transportFailure('Context Hub input stream failed.')
+  const onOutputError = () => transportFailure('Context Hub output stream failed.')
 
   function onDrain() {
-    waitingForDrain = false
-    flushWriteQueue()
-    if (waitingForDrain || closed) return
-    if (failClosedMode) {
-      close(true)
-      return
-    }
-    drainBuffer()
-    if (!waitingForDrain && !closed) {
-      if (eofSeen) {
-        finalizeEof()
-      } else if (typeof input.resume === 'function') {
-        input.resume()
+    try {
+      waitingForDrain = false
+      flushWriteQueue()
+      if (waitingForDrain || closed) return
+      if (failClosedMode) {
+        close(true)
+        return
       }
+      drainBuffer()
+      if (!waitingForDrain && !closed) {
+        if (eofSeen) finalizeEof()
+        else if (typeof input.resume === 'function') input.resume()
+      }
+    } catch {
+      onOutputError()
     }
   }
 
@@ -746,7 +996,9 @@ export function startStdioServer(options = {}) {
     if (waitingForDrain || closed) return
     while (writeQueue.length > 0) {
       const wireBuf = writeQueue.shift()
-      const ok = output.write(wireBuf)
+      let ok
+      try { ok = output.write(wireBuf) } catch { onOutputError(); return }
+      if (closed) return
       if (!ok) {
         waitingForDrain = true
         if (typeof input.pause === 'function') {
@@ -830,12 +1082,12 @@ export function startStdioServer(options = {}) {
     let parsed
     try {
       parsed = JSON.parse(rawText)
-    } catch (err) {
+    } catch {
       enqueuePayload(
         {
           jsonrpc: '2.0',
           id: null,
-          error: { code: -32700, message: `Parse error: ${err instanceof Error ? err.message : String(err)}` }
+          error: { code: -32700, message: 'Parse error: invalid JSON' }
         },
         framing
       )
@@ -922,7 +1174,7 @@ export function startStdioServer(options = {}) {
 
       const responses = []
       for (const item of parsed) {
-        const res = handleJsonRpcMessage(store, item, session, { framing, maxResponseFrameBytes })
+        const res = handleJsonRpcMessage(store, item, session, { framing, maxResponseFrameBytes, skillStoreOptions })
         if (res !== null) responses.push(res)
       }
       if (responses.length > 0) {
@@ -931,7 +1183,7 @@ export function startStdioServer(options = {}) {
       return
     }
 
-    const response = handleJsonRpcMessage(store, parsed, session, { framing, maxResponseFrameBytes })
+    const response = handleJsonRpcMessage(store, parsed, session, { framing, maxResponseFrameBytes, skillStoreOptions })
     if (response !== null) {
       enqueuePayload(response, framing)
     }
@@ -1048,31 +1300,44 @@ export function startStdioServer(options = {}) {
   }
 
   const onData = (chunk) => {
-    const chunkBuf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk, 'utf8')
-    if (buffer.length + chunkBuf.length > MAX_BUFFER_BYTES) {
-      failClosedWithParseError(`input buffer exceeds ${MAX_BUFFER_BYTES} bytes`, 'ndjson')
-      return
+    try {
+      const chunkBuf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk, 'utf8')
+      if (buffer.length + chunkBuf.length > MAX_BUFFER_BYTES) {
+        failClosedWithParseError(`input buffer exceeds ${MAX_BUFFER_BYTES} bytes`, 'ndjson')
+        return
+      }
+      buffer = buffer.length === 0 ? chunkBuf : Buffer.concat([buffer, chunkBuf])
+      drainBuffer()
+    } catch {
+      onInputError()
     }
-    buffer = buffer.length === 0 ? chunkBuf : Buffer.concat([buffer, chunkBuf])
-    drainBuffer()
   }
 
   const close = (endOutput = false) => {
     if (closed) return
     closed = true
     input.off('data', onData)
+    input.off('end', onEnd)
+    buffer = Buffer.alloc(0)
+    writeQueue.length = 0
     if (typeof output.off === 'function') {
       output.off('drain', onDrain)
     }
-    if (ownsStore) {
-      store.close()
+    let exitCode = 0
+    try {
+      if (ownsStore) store.close()
+    } catch {
+      exitCode = 1
+      diagnostic('Context Hub storage close failed.')
     }
     if (endOutput && typeof output.end === 'function') {
-      output.end(() => {
-        if (onFatalClose) onFatalClose()
-      })
-    } else if (endOutput && onFatalClose) {
-      onFatalClose()
+      try {
+        output.end((err) => err ? onOutputError() : notifyFatal(exitCode))
+      } catch {
+        onOutputError()
+      }
+    } else if (endOutput || exitCode) {
+      notifyFatal(exitCode)
     }
   }
 
@@ -1096,13 +1361,17 @@ export function startStdioServer(options = {}) {
   }
 
   const onEnd = () => {
-    eofSeen = true
-    drainBuffer()
-    if (!waitingForDrain) {
-      finalizeEof()
+    try {
+      eofSeen = true
+      drainBuffer()
+      if (!waitingForDrain && !closed) finalizeEof()
+    } catch {
+      onInputError()
     }
   }
 
+  input.on('error', onInputError)
+  output.on('error', onOutputError)
   input.on('data', onData)
   input.once('end', onEnd)
 
@@ -1124,16 +1393,23 @@ function isExecutedDirectly() {
 }
 
 if (isExecutedDirectly()) {
-  const srv = startStdioServer({
-    onFatalClose: () => {
-      if (typeof process.stdin.destroy === 'function') process.stdin.destroy()
-      process.exit(0)
+  process.stderr.on('error', () => {})
+  try {
+    const srv = startStdioServer({
+      onDiagnostic: (message) => process.stderr.write(`${message}\n`, () => {}),
+      onFatalClose: (code) => {
+        if (typeof process.stdin.destroy === 'function') process.stdin.destroy()
+        process.exitCode = code
+      }
+    })
+    const shutdown = () => {
+      srv.close()
+      process.stdin.destroy()
     }
-  })
-  const shutdown = () => {
-    srv.close()
-    process.exit(0)
+    process.once('SIGINT', shutdown)
+    process.once('SIGTERM', shutdown)
+  } catch {
+    process.stderr.write('Unable to start Bots Context Hub storage.\n')
+    process.exitCode = 1
   }
-  process.once('SIGINT', shutdown)
-  process.once('SIGTERM', shutdown)
 }
