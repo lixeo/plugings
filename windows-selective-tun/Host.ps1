@@ -86,8 +86,10 @@ function Get-DohRegistration([string]$ServerAddress) {
 }
 
 function Get-NicNameServer([string]$nicKey) {
-    try { return [string](Get-ItemPropertyValue -LiteralPath $nicKey -Name NameServer -ErrorAction Stop) }
-    catch { if (Test-ObjectNotFound $_) { return '' }; throw }
+    $item = Get-ItemProperty -LiteralPath $nicKey -ErrorAction Stop
+    $property = $item.PSObject.Properties['NameServer']
+    if (!$property -or $null -eq $property.Value) { return '' }
+    return [string]$property.Value
 }
 
 function Get-Wifi($cfg) {

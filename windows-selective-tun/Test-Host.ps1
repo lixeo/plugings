@@ -218,9 +218,10 @@ function Copy-Item { param($LiteralPath,$Destination)
 }
 function Test-AdminOwned { param([string]$path) $true }
 function Get-ProgramFilesRoot { $script:programFilesRoot }
-function Get-ItemPropertyValue { param($LiteralPath,$Name,$ErrorAction)
+function Get-ItemProperty { param($LiteralPath,$ErrorAction)
     if (Test-InjectedFailure 'registry') { throw 'simulated registry query failure' }
-    $script:nicNameServer
+    if ($null -eq $script:nicNameServer) { return [pscustomobject]@{} }
+    [pscustomobject]@{NameServer=$script:nicNameServer}
 }
 function Test-PhysicalDoh { param($cfg,$wifi) }
 function Get-Programs { param($cfg) @($script:programPaths) }
@@ -679,6 +680,19 @@ $message = $null
 try { Invoke-Install $cfg } catch { $message = $_.Exception.Message }
 Assert-True ($message -match 'registry query failure') "Registry query failure masked: $message"
 Assert-True (!(Test-Path -LiteralPath $installRoot)) 'Registry query failure created install dir'
+
+# Missing NameServer property returns empty string; real query failures still throw.
+Reset-Mocks
+$missing = Get-NicNameServer 'HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces\{00000000-0000-0000-0000-000000000000}'
+Assert-True ($missing -eq '') 'Missing NameServer property did not return empty string'
+$script:failOns = @('registry')
+$caught = $false
+try { Get-NicNameServer 'HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces\{00000000-0000-0000-0000-000000000000}' | Out-Null } catch { $caught = $_.Exception.Message -match 'registry query failure' }
+Assert-True $caught 'Real registry query failure was swallowed'
+Reset-Mocks
+$out = @(Invoke-Install $cfg)
+Assert-True (Test-Path -LiteralPath $installed) 'Install failed when NameServer property is missing'
+Remove-TestInstallRoot
 Reset-Mocks
 $script:failOns = @('doh-query')
 $message = $null
