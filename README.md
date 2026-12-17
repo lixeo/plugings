@@ -9,6 +9,7 @@
 | **Orca 插件** | `bots-context-hub/` | Windows / macOS / Linux（Node 24 + Orca ≥ 1.4.246） | 多 Bot 协作 L1+L2+L3 上下文与三层 Skill 治理套件（`local.bots-context-hub` 0.3.0）：零依赖 `node:sqlite` + FTS5 8 工具 Stdio MCP Server、4 标签侧边栏面板（默认只读，干跑预览+人工确认写入）、L1 技能模板与治理手册 | 已验证 | [README](bots-context-hub/README.md) · [L1+L2 手册](bots-context-hub/docs/bots-group-l1-l2-playbook.md) · [实测摘要](bots-context-hub/docs/validation-summary.md) |
 | **Orca 插件 & 工具集** | `gemini-web-tool/` | Windows x64（Python 3.12 + Orca ≥ 1.4.276） | Orca 声明式插件 `local.gemlatch` 1.8.0 + Gemini 网页/桌面/Task MCP Server & CLI 工具集：GemLatch 队列派单、DPAPI 凭据保护、Tailscale Funnel 限时租期、防重投回执与百余项离线单元测试 | 已验证 | [README](gemini-web-tool/README.md) · [插件手册](gemini-web-tool/orca-plugin/README.zh-CN.md) · [GemLatch 技能](gemini-web-tool/skills/gemlatch/SKILL.md) |
 | **Orca 插件 & 补丁** | `orca-agent-egress/` | Windows / Linux x86-64（Orca） | Agent 出站代理套件：Windows 代理出口插件（`windows/`，`local.at-egress` 0.4.3）、Linux 命名空间隔离插件（`linux/`，`local.agent-egress-control` 0.2.1）与 Orca 1.4.288 Linux 宿主补丁（`host-patch/`） | 维护中 | [总览](orca-agent-egress/README.md) · [Windows](orca-agent-egress/windows/README.md) · [Linux](orca-agent-egress/linux/README.md) · [宿主补丁](orca-agent-egress/host-patch/README.md) |
+| **Orca 协作模板** | `orca-bots-group/` | Windows / macOS / Linux（Node 24 + Orca） | 8 角色工程团队模板包（6 核 + 2 静默弹性）：5 阶段协作流、3 条轻量反馈回路、9 类防死锁协议、四层部署基线与零依赖 Node 24 门禁校验；复用 `bots-context-hub` L1/L2/L3 | 已验证 | [README](orca-bots-group/README.md) · [能力矩阵](orca-bots-group/docs/capability-permission-matrix.md) · [部署指南](orca-bots-group/docs/orca-deployment-guide.md) |
 | **Orca & DSH Skills** | `pstack/` | Orca / Antigravity / DSH | 34 个工程工作流技能包（`poteto-mode`、`architect`、`tdd`、`interrogate` 等），含 Orca 原版与 DSH 迁移版 | 维护中 | [全部技能](pstack/skills) · [Orca 说明](pstack/skills/poteto-mode/references/orca-runtime.md) · [DSH 迁移说明](pstack/dsh/README.md) |
 | **Windows 网络工具** | `windows-selective-tun/` | Windows | 按程序名走固定 TUN 出口、其余流量直连 Wi-Fi；含 Mihomo 配置、DNS/防火墙脚本、WireGuard 中转示例与验收步骤 | 维护中 | [部署与验收](windows-selective-tun/README.md) · [验收记录](windows-selective-tun/validation.md) |
 
@@ -50,6 +51,10 @@
 | --- | --- |
 | [Windows 代理出口](orca-agent-egress/windows/README.md)（`local.at-egress` 0.4.3） | 在面板按 Agent 或 Bot 选择出口、检查代理和公网 IP。终端与原生启动器设置进程环境，也可继承系统分流。主机级断流需另配 Windows 网络策略。 |
 | [Linux Agent Egress Control](orca-agent-egress/linux/README.md)（`local.agent-egress-control` 0.2.1） | 在 Linux x86-64 上将受管 Agent 放入独立网络命名空间。支持全局代理、按 Agent 覆盖、阻断与健康探测恢复。原生 Chat、Bot、Worker、会话恢复和配对执行可使用 [Orca 1.4.288 宿主补丁](orca-agent-egress/host-patch/README.md)。 |
+
+### Orca Bots Group v2（`orca-bots-group/`）
+
+面向 Orca 多 Bot 协作的 **8 角色工程团队模板包（6 核 + 2 静默弹性）**，覆盖 **5 阶段端到端协作流 + 3 条轻量反馈回路**、R1–R5 权限边界、9 类防死锁协议与四层部署指引；群内 400 字微格式与 L1/L2/L3 上下文治理直接复用 [bots-group-l1-l2-playbook.md](bots-context-hub/docs/bots-group-l1-l2-playbook.md) 与 [bots-group-context-discipline/SKILL.md](bots-context-hub/skills/bots-group-context-discipline/SKILL.md)，不复制漂移副本，并提供无 MCP 时的共享文件、Item `--file` 与只读 CLI 回退。详见 [orca-bots-group/README.md](orca-bots-group/README.md)。
 
 ---
 
@@ -94,6 +99,7 @@ plugings/
 ├── bots-context-hub/          # Bots Context Hub v0.3.0 Orca 插件（4 标签面板 + 8 工具 Stdio MCP Server + L1/L2 文档与 Skill）
 ├── gemini-web-tool/           # GemLatch 1.8.0 Orca 插件 + Gemini 网页/桌面/Task MCP Server & CLI
 ├── orca-agent-egress/         # Orca Agent 代理出口系列（windows/ 0.4.3、linux/ 0.2.1、host-patch/）
+├── orca-bots-group/           # 8 角色 Orca 多 Bot 工程协作模板包（6 核 + 2 静默弹性 + 协议与 Node 24 门禁校验）
 ├── pstack/                    # 34 个工程工作流技能包（Orca 版 + DSH 迁移版）
 ├── windows-selective-tun/     # Windows 按需 TUN 分流配置与验收工具
 ├── .gitignore
@@ -133,4 +139,11 @@ node --test --test-timeout=15000 bots-context-hub/mcp/server.test.mjs bots-conte
 python -m unittest discover -s tests -p "test_*.py"
 python verify.py desktop-fixture
 python verify.py native-fixture
+```
+
+对于 `orca-bots-group`，需在仓库根目录运行 Node 24 原生门禁校验与单元测试：
+
+```sh
+node orca-bots-group/scripts/check-group-config.mjs
+node --test orca-bots-group/scripts/check-group-config.test.mjs
 ```

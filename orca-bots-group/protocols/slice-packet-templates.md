@@ -1,0 +1,201 @@
+# Slice Packet 结构化区块模板
+
+全组所有角色围绕同一 Slice Packet（1 个 Lead Item + 1 个 plan scope + 1 个证据目录）顺序追加以下 7 种标准结构化区块，不再另起散落文档或并行群线程。阶段触发时机与防死锁规则见 [workflow-collaboration.md](../docs/workflow-collaboration.md)，权限边界见 [capability-permission-matrix.md](../docs/capability-permission-matrix.md)。
+
+---
+
+## 1. `plan_freeze`（Phase 1 冻结方案与双签区块）
+
+由 Lead 写入 SSOT（独占 `ctx_ssot_patch`），仅通过 `add_*` 引用 Researcher 以 `ctx_put` 落盘的不可覆盖证据句柄与哈希；**严禁声称乐观锁保证双签**。
+
+```yaml
+block_type: plan_freeze
+plan_version: <vX.Y-rN>
+item: <item:id>
+scope: <plan-scope>
+frozen_at: <UTC ISO-8601>
+goal_and_acceptance:
+  - <可验证验收标准 1>
+  - <可验证验收标准 2>
+solution_summary: <简明方案摘要与切片边界>
+dual_sign:
+  lead: <01-lead>
+  researcher: <02-researcher>
+  researcher_evidence_handle: <ctx://<scope>/<key>-vN | ~/.orca/bots/group-orca/context/<topic>/<file>.md | item:<n>>
+  researcher_evidence_sha256: <64-hex-sha256>
+counterexample_risks:
+  - <反例风险与失败边界 1>
+qa_seeds_and_review_focus:
+  note: "种子仅为风险假设，不是唯一验收或审查范围；下游必须区分采用种子与独立新增发现。"
+  qa_test_seeds:
+    - <待测边界或回归种子>
+  reviewer_focus:
+    - <待查不变量或风险点>
+steward_precheck:
+  triggered: <true | false>
+  trigger_reason: <架构/公共接口/依赖/schema/迁移/CI门禁/新依赖/800行例外 | N/A>
+  steward_gate_handle: <ctx://<scope>/<steward-key> | N/A>
+hard_constraints:
+  - <写域白名单、800 行红线、禁外部写等>
+non_goals:
+  - <明确不在本切片范围内的事项>
+```
+
+---
+
+## 2. `builder_delivery`（Phase 2 施工交付区块）
+
+由 Builder-1（或激活的 Builder-2）交付冻结 commit SHA 时落盘并追加；Builder 自述在 Phase 3 仅视为未验证声明。
+
+```yaml
+block_type: builder_delivery
+plan_version: <vX.Y-rN>
+item: <item:id>
+slice_id: <slice-id>
+builder: <03-builder-1 | 07-builder-2>
+dispatch_id: <dispatch-id>
+run_id: <run-id-or-N/A>
+base_sha: <40-hex-sha>
+head_sha: <40-hex-sha>
+branch: <feature-branch-name>
+worktree: <worktree-label-placeholder>
+files_changed: # git diff --name-only <base_sha>..<head_sha>
+  - <path/to/file>
+change_summary: <按模块列出核心改动>
+commands_and_results:
+  - cmd: "<实际执行命令>"
+    exit_code: <0 | non-zero>
+    summary: "<实测关键输出摘要>"
+file_line_counts:
+  - path: <path/to/file>
+    lines: <integer <= 800>
+known_limitations:
+  - <已知限制或未覆盖边界；无则写 none>
+evidence_handle: <ctx://<scope>/<delivery-key> | file-path | item:<n>>
+evidence_sha256: <64-hex-sha256>
+open_blockers:
+  - <未决阻塞项；无则写 none>
+```
+
+---
+
+## 3. `review_verdict`（Phase 3 独立代码评审区块）
+
+由 04 Reviewer 针对冻结 SHA 独立评审后产出；固定三态枚举：`approve`、`changes_requested`、`blocked`。
+
+```yaml
+block_type: review_verdict
+plan_version: <vX.Y-rN>
+item: <item:id>
+verdict: <approve | changes_requested | blocked>
+reviewed_sha: <40-hex-sha>
+reviewer: 04-reviewer
+seed_vs_independent:
+  adopted_from_seeds:
+    - <由 Researcher 关注点命中的发现或核验项>
+  independent_findings:
+    - <独立阅读 diff 新发现的问题或确认项>
+findings:
+  - location: <path/to/file#Lstart-Lend>
+    severity: <blocker | major | minor>
+    impact: <具体失效后果或越界风险>
+    fix_direction: <可执行修正方向>
+evidence_pointers:
+  - <ctx://<scope>/<review-key> | diff snippet ref | item:<n>>
+independence_statement: "未修改产品源码（已核验隔离 checkout git status 为空）；未采信 Builder 自述作为通过依据；未参与本提交编写。"
+```
+
+---
+
+## 4. `verify_verdict`（Phase 3 独立功能验收区块）
+
+由 05 Verifier 在隔离环境按真实入口独立执行后产出；固定四态枚举：`PASS`、`FAIL`、`BLOCKED`、`NOT_TESTED`。
+
+```yaml
+block_type: verify_verdict
+plan_version: <vX.Y-rN>
+item: <item:id>
+verdict: <PASS | FAIL | BLOCKED | NOT_TESTED>
+verified_sha: <40-hex-sha>
+verifier: 05-verifier
+environment: <OS / Runtime 版本 / 隔离方式>
+commands:
+  - cmd: "<真实入口验证命令>"
+    exit_code: <0 | non-zero>
+    output_summary: "<关键实测输出>"
+acceptance_results:
+  - criterion: <验收标准编号与内容>
+    source: <adopted_seed | independent_check>
+    result: <PASS | FAIL | BLOCKED | NOT_TESTED>
+regression_checks:
+  - <既有回归套件结果>
+evidence_handle: <ctx://<scope>/<verify-key> | file-path | item:<n>>
+blocked_or_untested_reason: <若 verdict 为 BLOCKED/NOT_TESTED 必填具体阻塞与缺失条件；否则写 N/A>
+```
+
+---
+
+## 5. `adversarial_verdict`（Phase 3 按需对抗验证区块）
+
+仅在高危里程碑或审验分歧时由 08 Adversarial Verifier 产出；专注负面路径、并发、防作弊与失败注入，不重复 05 Verifier 常规验收。
+
+```yaml
+block_type: adversarial_verdict
+plan_version: <vX.Y-rN>
+item: <item:id>
+verdict: <PASS | FAIL | BLOCKED>
+verified_sha: <40-hex-sha>
+adversarial_verifier: 08-adversarial-verifier
+activation_reason: <高危里程碑 | 审验分歧>
+attack_surfaces_covered:
+  - <negative_path | concurrency | anti_cheat | fault_injection>
+reproduction_steps:
+  - <最小可复现步骤与命令>
+findings:
+  - category: <负面路径 | 并发 | 防作弊 | 失败注入>
+    severity: <blocker | major | minor>
+    observed: <实际破坏表现>
+    expected: <应有不变量>
+residual_risks:
+  - <未能完全消除的残余风险与监控建议>
+evidence_handle: <ctx://<scope>/<adversarial-key> | file-path | item:<n>>
+```
+
+---
+
+## 6. `steward_gate`（Phase 1 预审门禁 / Phase 4 整仓门禁区块）
+
+由 06 Repo Steward 产出；**明确注明仅对硬不变量阻断，不是第三通用签字**。
+
+```yaml
+block_type: steward_gate
+gate_type: <precheck | repo_final_gate>
+plan_version: <vX.Y-rN>
+item: <item:id>
+audited_sha: <40-hex-sha | pre-code>
+steward: 06-repo-steward
+scope_note: "仅对架构、公共接口、依赖、schema、迁移、CI 门禁、800 行硬红线、脱敏与测试完整性等硬不变量裁决，不是第三通用签字。"
+hard_invariants_check:
+  - invariant: <不变量名称，如 800 行物理行 / 脱敏 / 零第三方依赖 / 白名单边界>
+    status: <PASS | BLOCK | WAIVER_REQUIRED>
+    detail: <检查结果或违规位置>
+repo_audit_evidence:
+  - <门禁命令输出、ctx:// 句柄或审计记录>
+verdict: <PASS | BLOCK>
+open_items:
+  - <待修复项或需所有者书面豁免项；无则写 none>
+```
+
+---
+
+## 7. `slice_retro_feedback`（Phase 5 切片收尾单行反馈登记）
+
+切片结束时各角色按需追加单行记录，禁止另写长篇复盘；由 Lead 统一分流决定是否升级为任务或门禁。
+
+```text
+| 类别（defect->gate / pitfall->research / debt->backlog） | 来源（item / SHA / 裁决） | 一句话事实描述 | 建议落点 | Lead 分流结论（upgrade-task / upgrade-gate / backlog / close） |
+| --- | --- | --- | --- | --- |
+| defect->gate | item:<n> / <sha-short> / review_verdict | <具体缺陷或逃逸原因> | <目标检查脚本或单测> | <Lead 结论与后续项> |
+| pitfall->research | item:<n> / <sha-short> / verify_verdict | <环境陷阱或隐藏行为> | <Researcher 调研清单> | <Lead 结论> |
+| debt->backlog | item:<n> / <sha-short> / steward_gate | <暂缓重构的旧债或 grandfather 文件> | <Backlog 条目> | <Lead 结论> |
+```
