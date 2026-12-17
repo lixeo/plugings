@@ -1,7 +1,7 @@
 import { isIP } from 'node:net'
 
-export const isAgentId = (id) => typeof id === 'string' && id === id.trim() &&
-  /^[a-z0-9][a-z0-9._-]{0,63}$/.test(id)
+export const AGENT_ID = /^[a-z0-9][a-z0-9._-]{0,63}$/
+export const isAgentId = (id) => typeof id === 'string' && AGENT_ID.test(id)
 const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value)
 const onlyKeys = (value, keys) => isObject(value) && Object.keys(value).every((key) => keys.includes(key))
 

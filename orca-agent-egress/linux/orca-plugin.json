@@ -3,7 +3,7 @@
   "id": "agent-egress-control",
   "name": "Agent Egress Control",
   "description": "Isolate supported Linux agent processes and their descendants. Route through a global or per-agent proxy and block traffic when its health check fails.",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "engines": { "orca": ">=1.4.288" },
   "execution": "trusted-worker",
   "main": "src/worker.mjs",
@@ -40,7 +40,7 @@
       {
         "key": "runtimePath",
         "title": "Linux launcher path",
-        "description": "Absolute path to launch.py from a reviewed runtime build kept outside agent workspaces.",
+        "description": "Optional absolute path to launch.py from a reviewed runtime build kept outside agent workspaces. Leave empty to discover ~/.local/libexec/orca-agent-egress/launch.py.",
         "type": "string",
         "maxLength": 4096,
         "default": ""
