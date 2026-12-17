@@ -51,6 +51,45 @@ function Read-Json($path) {
     Get-Content -Raw -Encoding UTF8 -LiteralPath $path | ConvertFrom-Json
 }
 
+function Test-ObjectNotFound($ErrorRecord) {
+    if (!$ErrorRecord) { return $false }
+    if ($ErrorRecord.CategoryInfo -and $ErrorRecord.CategoryInfo.Category -eq [Management.Automation.ErrorCategory]::ObjectNotFound) { return $true }
+    if ($ErrorRecord.Exception -is [System.Management.Automation.ItemNotFoundException]) { return $true }
+    if ([string]$ErrorRecord.FullyQualifiedErrorId -match 'NotFound') { return $true }
+    $false
+}
+
+function Get-RootTask {
+    try { $tasks = @(Get-ScheduledTask -TaskPath '\' -TaskName $taskName -ErrorAction Stop) }
+    catch { if (Test-ObjectNotFound $_) { return $null }; throw }
+    if ($tasks.Count -eq 0) { return $null }
+    if ($tasks.Count -ne 1) { throw "Expected exactly one scheduled task named '$taskName' at the root path." }
+    return $tasks[0]
+}
+
+function Get-FirewallRules($Group) {
+    try {
+        if ($Group) { return @(Get-NetFirewallRule -PolicyStore PersistentStore -Group $Group -ErrorAction Stop) }
+        return @(Get-NetFirewallRule -PolicyStore PersistentStore -ErrorAction Stop)
+    } catch {
+        if (Test-ObjectNotFound $_) { return @() }
+        throw
+    }
+}
+
+function Get-DohRegistration([string]$ServerAddress) {
+    try { $rows = @(Get-DnsClientDohServerAddress -ServerAddress $ServerAddress -ErrorAction Stop) }
+    catch { if (Test-ObjectNotFound $_) { return $null }; throw }
+    if ($rows.Count -eq 0) { return $null }
+    if ($rows.Count -ne 1) { throw "Multiple DoH registrations found for $ServerAddress." }
+    return $rows[0]
+}
+
+function Get-NicNameServer([string]$nicKey) {
+    try { return [string](Get-ItemPropertyValue -LiteralPath $nicKey -Name NameServer -ErrorAction Stop) }
+    catch { if (Test-ObjectNotFound $_) { return '' }; throw }
+}
+
 function Get-Wifi($cfg) {
     $wifi = @([Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces() | Where-Object {
         $_.Name -eq $cfg.wifiInterface -and $_.NetworkInterfaceType -eq 'Wireless80211'
@@ -112,7 +151,7 @@ function Get-ProgramRuleName([string]$group, [string]$programPath) {
 
 function Add-ProgramGuards($cfg, $group) {
     $existing = @{}
-    foreach ($r in @(Get-NetFirewallRule -PolicyStore PersistentStore -Group $group -ErrorAction SilentlyContinue)) {
+    foreach ($r in @(Get-FirewallRules $group)) {
         if ($r.Direction -ne 'Outbound' -or $r.Action -ne 'Block' -or $r.Enabled -ne 'True') { throw 'A managed rule was changed. Inspect the group before continuing.' }
         $existing[[string]$r.Name] = $r
     }
@@ -140,15 +179,15 @@ function Get-WifiIpv6Dns([int]$index) {
             }
         })
     } catch {
-        # Windows can throw CimJobException when no IPv6 DNS row exists.
-        return @()
+        if (Test-ObjectNotFound $_) { return @() }
+        throw
     }
 }
 
 function Test-WifiIpv6Doh($servers, [switch]$FailOnAutoUpgrade) {
     foreach ($address in @($servers)) {
         if (!$address) { continue }
-        $doh6 = Get-DnsClientDohServerAddress -ServerAddress (($address -split '%')[0]) -ErrorAction SilentlyContinue
+        $doh6 = Get-DohRegistration (($address -split '%')[0])
         if ($doh6 -and $doh6.AutoUpgrade) {
             if ($FailOnAutoUpgrade) { throw 'Review the existing IPv6 DoH resolver before deploying this IPv4 DNS profile.' }
             Write-Warning ("Wi-Fi IPv6 DNS $address has DoH auto-upgrade enabled. Disable IPv6 DoH or validate this path.")
@@ -202,7 +241,7 @@ function Test-ManagedRuleName($rule, [string]$group) {
 }
 
 function Remove-ManagedFirewallGroups($preferredGroup) {
-    $rules = @(Get-NetFirewallRule -PolicyStore PersistentStore -ErrorAction SilentlyContinue)
+    $rules = @(Get-FirewallRules $null)
     $groups = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     if ($preferredGroup) {
         if (Test-ManagedGroupName $preferredGroup) { [void]$groups.Add([string]$preferredGroup) }
@@ -211,59 +250,108 @@ function Remove-ManagedFirewallGroups($preferredGroup) {
     foreach ($rule in $rules) {
         if (Test-ManagedGroupName $rule.Group) { [void]$groups.Add([string]$rule.Group) }
     }
+    $ok = $true
     foreach ($group in $groups) {
         $members = @($rules | Where-Object { [string]$_.Group -eq $group })
         if (!$members.Count) { continue }
         $foreign = @($members | Where-Object { !(Test-ManagedRuleName $_ $group) })
         if ($foreign.Count) {
             Write-Warning ("Leaving firewall group '$group' in place because it contains rules not managed by this tool.")
+            $ok = $false
             continue
         }
-        $members | Remove-NetFirewallRule
+        $members | Remove-NetFirewallRule -ErrorAction Stop
+        $remaining = @(Get-FirewallRules $group | Where-Object { [string]$_.Group -eq $group })
+        if ($remaining.Count) { throw "Managed firewall rules remained in group '$group' after removal." }
     }
+    return $ok
 }
 
 function Restore-Host($cfg, $state) {
-    $task = Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
-    if ($task) {
-        if (Test-ManagedTask $task) {
-            try {
-                Stop-ScheduledTask -InputObject $task -ErrorAction SilentlyContinue
-                $until = (Get-Now).AddSeconds(8)
-                do {
-                    $latest = Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
-                    if (!$latest -or $latest.State -ne 'Running' -or (Get-Now) -ge $until) { break }
-                    Start-Sleep -Milliseconds 150
-                } while ($true)
-                if ($latest -and $latest.State -eq 'Running') { Write-Warning 'The DNS worker did not stop promptly; unregistering the task anyway.' }
-                if ($latest) { Unregister-ScheduledTask -InputObject $latest -Confirm:$false }
-            } catch { Write-Warning ('Could not remove the managed scheduled task: ' + $_.Exception.Message) }
-        } else {
-            Write-Warning 'Leaving a scheduled task with the managed name in place because it does not run the installed Selective TUN host script.'
+    $errors = [Collections.Generic.List[string]]::new()
+    $taskOk = $true
+    $firewallOk = $true
+    $dnsOk = $true
+    $dohOk = $true
+    try {
+        $task = Get-RootTask
+        if ($task) {
+            if (Test-ManagedTask $task) {
+                $current = Get-RootTask
+                if ($current) {
+                    if (!(Test-ManagedTask $current)) { throw 'The managed scheduled task changed before it could be stopped.' }
+                    Stop-ScheduledTask -InputObject $current -ErrorAction Stop
+                    $until = (Get-Now).AddSeconds(8)
+                    while ($true) {
+                        $latest = Get-RootTask
+                        if (!$latest) { break }
+                        if (!(Test-ManagedTask $latest)) { throw 'The managed scheduled task changed while stopping.' }
+                        if ($latest.State -ne 'Running') { break }
+                        if ((Get-Now) -ge $until) { throw 'The DNS worker is still active.' }
+                        Start-Sleep -Milliseconds 150
+                    }
+                    $latest = Get-RootTask
+                    if ($latest) {
+                        if (!(Test-ManagedTask $latest)) { throw 'The managed scheduled task changed before it could be unregistered.' }
+                        Unregister-ScheduledTask -InputObject $latest -Confirm:$false -ErrorAction Stop
+                    }
+                    if (Get-RootTask) { throw 'The managed scheduled task still exists after removal.' }
+                }
+            } else {
+                Write-Warning 'Leaving a scheduled task with the managed name in place because it does not run the installed Selective TUN host script.'
+            }
         }
+    } catch {
+        $taskOk = $false
+        $message = 'Could not remove the managed scheduled task: ' + $_.Exception.Message
+        $errors.Add($message)
+        Write-Warning $message
     }
     $groupId = $null
     if ($state -and $state.group -and (Test-ManagedGroupName ([string]$state.group))) { $groupId = [string]$state.group }
-    try { Remove-ManagedFirewallGroups $groupId }
-    catch { Write-Warning ('Could not remove managed firewall rules: ' + $_.Exception.Message) }
+    try { $firewallOk = [bool](Remove-ManagedFirewallGroups $groupId) }
+    catch {
+        $firewallOk = $false
+        $message = 'Could not remove managed firewall rules: ' + $_.Exception.Message
+        $errors.Add($message)
+        Write-Warning $message
+    }
     if (!$cfg -or !$state) {
         Write-Warning 'Host configuration or recovery state is unavailable; Wi-Fi DNS and DoH were left unchanged.'
-        return
+    } else {
+        try {
+            Restore-Doh $cfg $state
+            try { Clear-DnsClientCache } catch {}
+        } catch {
+            $dohOk = $false
+            $message = 'Could not restore DoH registrations: ' + $_.Exception.Message
+            $errors.Add($message)
+            Write-Warning $message
+        }
+        $wifi = Resolve-Wifi $cfg
+        if (!$wifi) {
+            Write-Warning 'The original WLAN adapter is not present; Wi-Fi IPv4 DNS was left unchanged.'
+        } elseif ([string]$wifi.Id -ne [string]$state.interfaceId) {
+            Write-Warning 'The configured WLAN adapter was replaced; Wi-Fi IPv4 DNS was left unchanged.'
+        } else {
+            try {
+                Restore-WifiDns $cfg $state $wifi
+                try { Clear-DnsClientCache } catch {}
+            } catch {
+                $dnsOk = $false
+                $message = 'Could not restore Wi-Fi IPv4 DNS: ' + $_.Exception.Message
+                $errors.Add($message)
+                Write-Warning $message
+            }
+        }
     }
-    $wifi = Resolve-Wifi $cfg
-    if (!$wifi) {
-        Write-Warning 'The original WLAN adapter is not present; Wi-Fi DNS and DoH were left unchanged.'
-        return
-    }
-    if ([string]$wifi.Id -ne [string]$state.interfaceId) {
-        Write-Warning 'The configured WLAN adapter was replaced; Wi-Fi DNS and DoH were left unchanged.'
-        return
-    }
-    try {
-        Restore-WifiDns $cfg $state $wifi
-        Clear-DnsClientCache
-    } catch {
-        Write-Warning ('Could not restore Wi-Fi DNS or DoH: ' + $_.Exception.Message)
+    [pscustomobject]@{
+        Success = ($taskOk -and $firewallOk -and $dnsOk -and $dohOk)
+        TaskOk = $taskOk
+        FirewallOk = $firewallOk
+        DnsOk = $dnsOk
+        DohOk = $dohOk
+        Errors = @($errors)
     }
 }
 
@@ -290,11 +378,14 @@ function Remove-CreatedInstallRoot {
         $p = $pending.Pop()
         $attr = [IO.File]::GetAttributes($p)
         if ($attr -band [IO.FileAttributes]::ReparsePoint) { throw 'Unexpected reparse point in the partial installation.' }
+        if ($attr -band [IO.FileAttributes]::ReadOnly) {
+            [IO.File]::SetAttributes($p, [IO.FileAttributes](([int]$attr) -band (-bnot [int][IO.FileAttributes]::ReadOnly)))
+        }
         if ($attr -band [IO.FileAttributes]::Directory) {
             foreach ($child in [IO.Directory]::EnumerateFileSystemEntries($p)) { $pending.Push($child) }
         }
     }
-    [IO.Directory]::Delete($full, $true)
+    Remove-Item -LiteralPath $full -Recurse -Force -ErrorAction Stop
 }
 
 function Invoke-Check($cfg) {
@@ -322,16 +413,16 @@ function Invoke-Install($cfg) {
         Write-Warning ('Review absent registration: '+$item.path)
     }
     if ((Get-TunMode $cfg) -ne 'wifi') { throw 'For first installation, verify the physical DNS with TUN off, then enable the tested profile.' }
-    if ((Test-Path -LiteralPath $installRoot) -or (Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue)) { throw 'A previous installation or a name collision exists. Inspect it before installing.' }
+    if ((Test-Path -LiteralPath $installRoot) -or (Get-RootTask)) { throw 'A previous installation or a name collision exists. Inspect it before installing.' }
     $idx = $wifi.GetIPProperties().GetIPv4Properties().Index
     $row = Get-DnsClientServerAddress -InterfaceIndex $idx -AddressFamily IPv4
     $v6 = @(Get-WifiIpv6Dns $idx)
     Test-WifiIpv6Doh -servers $v6 -FailOnAutoUpgrade
     Write-WifiIpv6DnsWarning -servers $v6
     $nicKey = 'HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces\'+([guid]$wifi.Id).ToString('B')
-    $static = ![string]::IsNullOrWhiteSpace([string](Get-ItemPropertyValue -LiteralPath $nicKey -Name NameServer -ErrorAction SilentlyContinue))
+    $static = -not [string]::IsNullOrWhiteSpace((Get-NicNameServer $nicKey))
     $doh = @(foreach ($ip in $cfg.wifiDns) {
-        $d = Get-DnsClientDohServerAddress -ServerAddress $ip -ErrorAction SilentlyContinue
+        $d = Get-DohRegistration $ip
         @{ip=$ip;present=[bool]$d;template=[string]$d.DohTemplate;auto=[bool]$d.AutoUpgrade;fallback=[bool]$d.AllowFallbackToUdp}
     })
     $state = @{group=('SelectiveTun-'+[guid]::NewGuid().ToString('N'));interfaceId=$wifi.Id;static=$static;servers=@($row.ServerAddresses);doh=$doh}
@@ -349,12 +440,13 @@ function Invoke-Install($cfg) {
         }
         Set-Acl -LiteralPath $installRoot -AclObject $acl
         Protect-FileOwner $installRoot
-        Copy-Item -LiteralPath $PSCommandPath -Destination $installed
         [IO.File]::WriteAllText((Join-Path $installRoot 'host.json'),($cfg|ConvertTo-Json -Depth 8))
         [IO.File]::WriteAllText($stateFile,($state|ConvertTo-Json -Depth 8))
         $control = Join-Path $installRoot 'control.lock'
         [IO.File]::WriteAllText($control,'')
-        foreach ($file in $installed,$stateFile,$control,(Join-Path $installRoot 'host.json')) { Protect-FileOwner $file }
+        foreach ($file in $stateFile,$control,(Join-Path $installRoot 'host.json')) { Protect-FileOwner $file }
+        Copy-Item -LiteralPath $PSCommandPath -Destination $installed
+        Protect-FileOwner $installed
         $lock = Enter-HostLock $state.group
         foreach ($ip in $cfg.wifiDns) { Set-Doh $ip $cfg.wifiDoh $true $false }
         Add-ProgramGuards $cfg $state.group
@@ -370,44 +462,61 @@ function Invoke-Install($cfg) {
         Write-Output "Installed. Recovery state: $stateFile"
     } catch {
         $failure = $_
-        try {
-            if (Test-Path -LiteralPath $installRoot) {
-                try { [IO.File]::WriteAllText((Join-Path $installRoot 'restoring'),'') } catch { Write-Warning ('Could not mark partial installation for rollback: ' + $_.Exception.Message) }
-            }
-        } catch {}
-        try { Restore-Host $cfg $state } catch { Write-Warning ('Rollback cleanup failed: ' + $_.Exception.Message) }
-        if ($lock) { try { $lock.Dispose() } catch {}; $lock = $null }
         if ($createdRoot -and (Test-Path -LiteralPath $installRoot)) {
+            foreach ($pair in @(
+                    @((Join-Path $installRoot 'host.json'), ($cfg|ConvertTo-Json -Depth 8)),
+                    @($stateFile, ($state|ConvertTo-Json -Depth 8)),
+                    @((Join-Path $installRoot 'control.lock'), ''))) {
+                if (!(Test-Path -LiteralPath $pair[0])) {
+                    try { [IO.File]::WriteAllText($pair[0], $pair[1]) } catch { Write-Warning ('Could not preserve rollback file: ' + $_.Exception.Message) }
+                }
+            }
+            try { [IO.File]::WriteAllText((Join-Path $installRoot 'restoring'),'') } catch { Write-Warning ('Could not mark partial installation for rollback: ' + $_.Exception.Message) }
+        }
+        $restore = $null
+        try { $restore = Restore-Host $cfg $state } catch { $restore = [pscustomobject]@{Success=$false;Errors=@($_.Exception.Message)}; Write-Warning ('Rollback cleanup failed: ' + $_.Exception.Message) }
+        if ($lock) { try { $lock.Dispose() } catch {}; $lock = $null }
+        if ($restore.Success -and $createdRoot -and (Test-Path -LiteralPath $installRoot)) {
             try { Remove-CreatedInstallRoot } catch { Write-Warning ('Could not remove partial installation directory: ' + $_.Exception.Message) }
         }
+        if (!$restore.Success) { Write-Warning 'Rollback cleanup did not complete; kept installation directory and recovery state for inspection or Uninstall.' }
         throw $failure
     } finally { if ($lock) { $lock.Dispose() } }
 }
 
-function Invoke-Uninstall {
+function Invoke-Uninstall([int]$LockWaitMillis = 8000) {
     Assert-Admin
     $cfg = $null
     $state = $null
-    try { $cfg = Read-Json (Join-Path $installRoot 'host.json') } catch { Write-Warning ('Host configuration unavailable: ' + $_.Exception.Message) }
-    try { $state = Read-Json $stateFile } catch { Write-Warning ('Recovery state unavailable: ' + $_.Exception.Message) }
+    $rootExists = Test-Path -LiteralPath $installRoot
+    $rootSafe = $rootExists -and (Test-InstallRootSafe)
+    if ($rootExists -and !$rootSafe) {
+        Write-Warning 'The installation directory is not the trusted administrator-owned SelectiveTunHost folder; ignoring its configuration and recovery state.'
+    } else {
+        try { $cfg = Read-Json (Join-Path $installRoot 'host.json') } catch { Write-Warning ('Host configuration unavailable: ' + $_.Exception.Message) }
+        try { $state = Read-Json $stateFile } catch { Write-Warning ('Recovery state unavailable: ' + $_.Exception.Message) }
+    }
     $stateGroup = $null
     if ($state -and $state.group -and (Test-ManagedGroupName ([string]$state.group))) { $stateGroup = [string]$state.group }
     $lock = $null
-    $rootExists = Test-Path -LiteralPath $installRoot
+    $result = $null
     try {
-        if ($rootExists -and (Test-InstallRootSafe)) {
-            try {
-                if ($stateGroup) { $lock = Enter-HostLock $stateGroup -ForRestore -WaitMillis 8000 }
-                else { $lock = Enter-RawLock -WaitMillis 8000 }
-            } catch { Write-Warning ('Could not acquire host control lock: ' + $_.Exception.Message) }
+        if ($rootSafe) {
+            $hasLockFile = Test-Path -LiteralPath (Join-Path $installRoot 'control.lock')
+            if ($stateGroup) { $lock = Enter-HostLock $stateGroup -ForRestore -WaitMillis $LockWaitMillis }
+            elseif ($hasLockFile) { $lock = Enter-RawLock -WaitMillis $LockWaitMillis }
             try { [IO.File]::WriteAllText((Join-Path $installRoot 'restoring'),'') } catch { Write-Warning ('Could not mark rollback: ' + $_.Exception.Message) }
         }
-        Restore-Host $cfg $state
+        $result = Restore-Host $cfg $state
     } finally {
         if ($lock) { $lock.Dispose() }
     }
+    if (!$result -or !$result.Success) {
+        $detail = ''
+        if ($result -and @($result.Errors).Count) { $detail = ' ' + (@($result.Errors) -join '; ') }
+        throw ('Uninstall cleanup did not complete; kept installation directory and recovery state for retry.' + $detail)
+    }
     $archived = $null
-    $leftInPlace = $false
     if (Test-Path -LiteralPath $installRoot) {
         if (Test-InstallRootSafe) {
             $trustedParent = Get-ProgramFilesRoot
@@ -417,7 +526,6 @@ function Invoke-Uninstall {
             [IO.Directory]::Move($full,$archive)
             $archived = $archive
         } else {
-            $leftInPlace = $true
             Write-Warning 'The installation directory is not the trusted administrator-owned SelectiveTunHost folder; it was left in place.'
         }
     }
@@ -427,8 +535,8 @@ function Invoke-Uninstall {
 
 function Set-Doh($ip,$template,$auto,$fallback) {
     $opts = @{ServerAddress=$ip; DohTemplate=$template; AutoUpgrade=[bool]$auto; AllowFallbackToUdp=[bool]$fallback}
-    if (Get-DnsClientDohServerAddress -ServerAddress $ip -ErrorAction SilentlyContinue) { Set-DnsClientDohServerAddress @opts }
-    else { Add-DnsClientDohServerAddress @opts }
+    if (Get-DohRegistration $ip) { Set-DnsClientDohServerAddress @opts -ErrorAction Stop }
+    else { Add-DnsClientDohServerAddress @opts -ErrorAction Stop }
 }
 
 function Enter-HostLock([string]$group, [switch]$ForRestore, [int]$WaitMillis=8000) {
@@ -490,12 +598,19 @@ function Restore-WifiDns($cfg, $state, $wifi) {
         if ($state.static) { $row | Set-DnsClientServerAddress -ServerAddresses @($state.servers) }
         else { $row | Set-DnsClientServerAddress -ResetServerAddresses }
     } elseif ($current -ne (@($state.servers) -join ',')) { Write-Warning 'Keeping an independently edited WLAN DNS setting.' }
+}
+
+function Restore-Doh($cfg, $state) {
     foreach ($d in @($state.doh)) {
         if (!$d) { continue }
-        $currentDoh = Get-DnsClientDohServerAddress -ServerAddress $d.ip -ErrorAction SilentlyContinue
+        $currentDoh = Get-DohRegistration ([string]$d.ip)
         if (!$currentDoh -or $currentDoh.DohTemplate -ne $cfg.wifiDoh -or !$currentDoh.AutoUpgrade -or $currentDoh.AllowFallbackToUdp) { continue }
-        if ($d.present) { Set-Doh $d.ip $d.template $d.auto $d.fallback }
-        else { Remove-DnsClientDohServerAddress -ServerAddress $d.ip -Confirm:$false }
+        if ($d.present) {
+            if ($currentDoh.DohTemplate -eq [string]$d.template -and [bool]$currentDoh.AutoUpgrade -eq [bool]$d.auto -and [bool]$currentDoh.AllowFallbackToUdp -eq [bool]$d.fallback) { continue }
+            Set-Doh $d.ip $d.template $d.auto $d.fallback
+        } else {
+            Remove-DnsClientDohServerAddress -ServerAddress $d.ip -Confirm:$false -ErrorAction Stop
+        }
     }
 }
 
@@ -511,26 +626,30 @@ function Invoke-RunLoop($cfg, $state, [int]$MaxIterations = 0) {
         $now = Get-Now
         $mode = Get-TunMode $cfg
         $dnsDue = ($mode -ne $lastMode) -or (($now - $lastDnsCheck) -ge $dnsInterval)
-        $guardsDue = $now -ge $nextGuardRefresh
-        if ($dnsDue -or $guardsDue) {
+        if ($dnsDue) {
             try {
                 $lock = Enter-HostLock $state.group
                 try {
-                    if ($dnsDue) {
-                        $mode = Get-TunMode $cfg
-                        $lastMode = $mode
-                        Sync-Dns $cfg $mode $state.interfaceId
-                        $lastDnsCheck = Get-Now
-                    }
-                    if ($guardsDue) {
-                        Add-ProgramGuards $cfg $state.group
-                        $nextGuardRefresh = (Get-Now).Add($guardInterval)
-                    }
+                    $mode = Get-TunMode $cfg
+                    $lastMode = $mode
+                    Sync-Dns $cfg $mode $state.interfaceId
+                    $lastDnsCheck = Get-Now
                 } finally { $lock.Dispose() }
             } catch {
-                Write-Warning ('Host synchronization failed: ' + $_.Exception.Message)
+                Write-Warning ('Host DNS sync failed: ' + $_.Exception.Message)
                 $lastDnsCheck = Get-Now
-                if ($guardsDue) { $nextGuardRefresh = (Get-Now).Add([timespan]::FromSeconds(5)) }
+            }
+        }
+        if ($now -ge $nextGuardRefresh) {
+            try {
+                $lock = Enter-HostLock $state.group
+                try {
+                    Add-ProgramGuards $cfg $state.group
+                    $nextGuardRefresh = (Get-Now).Add($guardInterval)
+                } finally { $lock.Dispose() }
+            } catch {
+                Write-Warning ('Host program guard refresh failed: ' + $_.Exception.Message)
+                $nextGuardRefresh = (Get-Now).Add([timespan]::FromSeconds(5))
             }
         }
         if ($MaxIterations -le 0 -or $iterations -lt $MaxIterations) { Start-Sleep -Milliseconds 500 }

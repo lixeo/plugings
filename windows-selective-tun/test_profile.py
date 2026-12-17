@@ -49,12 +49,16 @@ class PolicyTest(unittest.TestCase):
         self.assertEqual(len(host["programs"]), len(cfg["applications"]))
 
     def test_bad_configuration(self):
-        cases = [{"mixedPort": 18080}, {"accountProxyType": "direct"}, {"accountPort": None}, {"protectedDns": ["http://192.0.2.1/dns-query"]},
+        cases = [{"mixedPort": 18080}, {"accountProxyType": "direct"}, {"accountPort": None},
+                 {"protectedDns": ["http://192.0.2.1/dns-query"]}, {"protectedDns": ["https://1.1.1.1:70000/dns-query"]},
+                 {"protectedDns": ["https://1.1.1.1:0/dns-query"]},
+                 {"wifiDns": {"servers": ["9.9.9.9"], "template": "https://dns.quad9.net:abc/dns-query"}},
                  {"tunInterface": "Wi-Fi"}, {"tailnetSuffix": "x,REJECT"}, {"subscriptionDomains": []}]
         for patch in cases:
             with self.subTest(patch=patch), self.assertRaises(ValueError):
                 compile_settings({**settings(), **patch}, EXAMPLE_ENV)
-        for path in (r"C:\*", r"C:\Tools\..\Windows", "%MISSING%\\app.exe", "%USERPROFILE%"):
+        for path in (r"C:\*", r"C:\Tools\..\Windows", "%MISSING%\\app.exe", "%USERPROFILE%",
+                     r"C:\.", r"C:\Apps\.", r"C:\.\Windows"):
             cfg = settings()
             cfg["applications"] = [{"role": "browser", "kind": "tree", "path": path}]
             with self.subTest(path=path), self.assertRaises(ValueError):

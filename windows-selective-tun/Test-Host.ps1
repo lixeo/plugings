@@ -33,7 +33,10 @@ function Reset-Mocks {
     $script:rules = @{}
     $script:madeRules = @()
     $script:removedRules = @()
+    $script:otherFolderTasks = @()
+    $script:taskQueries = @()
     $script:stoppedTasks = @()
+    $script:stoppedTaskObjects = @()
     $script:unregistered = @()
     $script:dohChanges = @()
     $script:warnings = @()
@@ -42,6 +45,8 @@ function Reset-Mocks {
     $script:programPaths = @('C:\Apps\Sample\browser.exe')
     $script:nicNameServer = $null
     $script:failOn = $null
+    $script:failOns = @()
+    $script:forceDuplicateTasks = $false
     $script:FakeNow = $null
     $script:cacheCleared = 0
     $script:servers = @('192.0.2.1')
@@ -51,6 +56,22 @@ function Reset-Mocks {
     $script:ipv6Servers = @()
     $script:noDoh = @()
     $script:ipv6DohAuto = @()
+    $script:dohRegistry = @{
+        '192.0.2.11' = [pscustomobject]@{DohTemplate=$cfg.wifiDoh;AutoUpgrade=$true;AllowFallbackToUdp=$false}
+        '192.0.2.12' = [pscustomobject]@{DohTemplate='https://independent.example/dns-query';AutoUpgrade=$true;AllowFallbackToUdp=$false}
+    }
+}
+
+function Test-InjectedFailure([string]$stage) {
+    ($script:failOn -eq $stage) -or (@($script:failOns) -contains $stage)
+}
+
+function New-NotFoundError([string]$message) {
+    [System.Management.Automation.ErrorRecord]::new(
+        [System.Exception]::new($message),
+        'CmdletizationQuery_NotFound',
+        [System.Management.Automation.ErrorCategory]::ObjectNotFound,
+        $null)
 }
 
 function Write-Warning { param($Message) $script:warnings += [string]$Message }
@@ -71,10 +92,19 @@ function Start-Sleep { param([int]$Milliseconds=0,[int]$Seconds=0)
 }
 
 function Get-Wifi($c) { if (!$script:wifiPresent) { throw 'Set wifiInterface to the exact Windows Wi-Fi adapter alias.' }; $nic }
-function Get-ScheduledTask { param($TaskName,$ErrorAction)
-    if ($TaskName -and $script:tasks.ContainsKey($TaskName)) { return $script:tasks[$TaskName] }
-    if (!$TaskName) { return @($script:tasks.Values) }
-    $null
+function Get-ScheduledTask { param($TaskName,$TaskPath,$ErrorAction)
+    $script:taskQueries += @([string]$TaskPath)
+    if (Test-InjectedFailure 'task-query') { throw 'simulated task query failure' }
+    if ($TaskName) {
+        $matches = @()
+        if ($script:tasks.ContainsKey($TaskName)) { $matches += $script:tasks[$TaskName] }
+        $matches += @($script:otherFolderTasks | Where-Object { $_.Name -eq $TaskName })
+        if ($TaskPath -eq '\') { $matches = @($matches | Where-Object { $_.Path -eq '\' }) }
+        if ($script:forceDuplicateTasks -and $TaskPath -eq '\' -and $matches.Count -eq 1) { $matches = @($matches[0], $matches[0]) }
+        if ($matches.Count -eq 0) { return $null }
+        return $matches
+    }
+    return @($script:tasks.Values)
 }
 function New-ScheduledTaskAction { param($Execute,$Argument) [pscustomobject]@{Execute=$Execute;Arguments=$Argument} }
 function New-ScheduledTaskPrincipal { param($UserId,$LogonType,$RunLevel) [pscustomobject]@{} }
@@ -87,33 +117,38 @@ function New-ScheduledTaskSettingsSet {
 }
 function New-ScheduledTaskTrigger { param([switch]$AtStartup) [pscustomobject]@{} }
 function Register-ScheduledTask { param($TaskName,$Action,$Trigger,$Principal,$Settings)
-    if ($script:failOn -eq 'register') { throw 'simulated register failure' }
-    $script:tasks[$TaskName] = [pscustomobject]@{Name=$TaskName;Actions=@($Action);State='Ready'}
+    if (Test-InjectedFailure 'register') { throw 'simulated register failure' }
+    $script:tasks[$TaskName] = [pscustomobject]@{Name=$TaskName;Path='\';Actions=@($Action);State='Ready'}
 }
 function Stop-ScheduledTask { param($InputObject,$ErrorAction)
+    if (Test-InjectedFailure 'task-stop') { throw 'simulated task stop failure' }
     if ($InputObject) {
         $script:stoppedTasks += [string]$InputObject.Name
         $InputObject.State = 'Ready'
     }
 }
-function Unregister-ScheduledTask { param($InputObject,$Confirm)
+function Unregister-ScheduledTask { param($InputObject,$Confirm,$ErrorAction)
+    if (Test-InjectedFailure 'task-unregister') { throw 'simulated task unregister failure' }
     if ($InputObject -and $script:tasks.ContainsKey([string]$InputObject.Name)) {
         $script:tasks.Remove([string]$InputObject.Name)
         $script:unregistered += [string]$InputObject.Name
     }
 }
 function Start-ScheduledTask { param($TaskName)
-    if ($script:failOn -eq 'start') { throw 'simulated task start failure' }
+    if (Test-InjectedFailure 'start') { throw 'simulated task start failure' }
     if ($script:tasks.ContainsKey($TaskName)) { $script:tasks[$TaskName].State = 'Running' }
 }
 function Get-NetFirewallRule { param($PolicyStore,$Group,$Name,$ErrorAction)
+    if (Test-InjectedFailure 'firewall-query') { throw 'simulated firewall query failure' }
     $list = @($script:rules.Values)
     if ($Group) { $list = @($list | Where-Object { $_.Group -eq $Group }) }
     if ($Name) { $list = @($list | Where-Object { $_.Name -eq $Name }) }
+    if ($Group -and $list.Count -eq 0) { throw (New-NotFoundError 'no matching firewall rules') }
     return $list
 }
 function Remove-NetFirewallRule { param([Parameter(ValueFromPipeline)]$InputObject)
     process {
+        if (Test-InjectedFailure 'firewall-remove') { throw 'simulated firewall remove failure' }
         if ($InputObject -and $script:rules.ContainsKey([string]$InputObject.Name)) {
             $script:rules.Remove([string]$InputObject.Name)
             $script:removedRules += [string]$InputObject.Name
@@ -122,10 +157,12 @@ function Remove-NetFirewallRule { param([Parameter(ValueFromPipeline)]$InputObje
 }
 function Get-DnsClientServerAddress { param($InterfaceIndex,$AddressFamily,$ErrorAction)
     if ($AddressFamily -eq 'IPv6') {
-        if ($script:ipv6Mode -eq 'throw') { throw 'No MSFT_DNSClientServerAddress objects found with property AddressFamily equal to IPv6.' }
+        if ($script:ipv6Mode -eq 'throw') { throw (New-NotFoundError 'No IPv6 DNS row') }
+        if (Test-InjectedFailure 'dns-query') { throw 'simulated DNS query failure' }
         if (@($script:ipv6Servers).Count -eq 0) { return }
         return [pscustomobject]@{ServerAddresses=@($script:ipv6Servers)}
     }
+    if (Test-InjectedFailure 'dns-query') { throw 'simulated DNS query failure' }
     [pscustomobject]@{ServerAddresses=@($script:servers)}
 }
 function Set-DnsClientServerAddress {
@@ -139,42 +176,59 @@ function Set-DnsClientServerAddress {
 function Clear-DnsClientCache { $script:cacheCleared++ }
 function Get-DnsClientDohServerAddress {
     param($ServerAddress,$ErrorAction)
+    if (Test-InjectedFailure 'doh-query') { throw 'simulated DoH query failure' }
     if ($script:ipv6DohAuto -contains $ServerAddress) {
         return [pscustomobject]@{DohTemplate='https://ipv6.example/dns-query';AutoUpgrade=$true;AllowFallbackToUdp=$false}
     }
     if ($script:noDoh -contains $ServerAddress) { return $null }
-    if ($ServerAddress -eq '192.0.2.12') {
-        return [pscustomobject]@{DohTemplate='https://independent.example/dns-query';AutoUpgrade=$true;AllowFallbackToUdp=$false}
-    }
-    [pscustomobject]@{DohTemplate=$cfg.wifiDoh;AutoUpgrade=$true;AllowFallbackToUdp=$false}
+    if ($script:dohRegistry.ContainsKey([string]$ServerAddress)) { return $script:dohRegistry[[string]$ServerAddress] }
+    $null
 }
 function New-NetFirewallRule {
     param($PolicyStore,$Name,$DisplayName,$Group,$Direction,$Action,$Profile,$Program,
           $InterfaceAlias,$Protocol,$RemotePort)
-    if ($script:failOn -eq 'firewall') { throw 'simulated firewall failure' }
+    if (Test-InjectedFailure 'firewall') { throw 'simulated firewall failure' }
     $script:rules[$Name] = [pscustomobject]@{
         Name=$Name;DisplayName=$DisplayName;Group=$Group;Direction=$Direction;
         Action=$Action;Enabled='True';Program=$Program
     }
     $script:madeRules += $Name
 }
-function Set-Doh($ip,$template,$auto,$fallback) { $script:dohChanges += $ip }
-function Remove-DnsClientDohServerAddress { param($ServerAddress,$Confirm); $script:dohChanges += $ServerAddress }
-function Set-Acl { param($LiteralPath,$AclObject); if ($script:failOn -eq 'acl') { throw 'simulated ACL failure' } }
+function Set-Doh($ip,$template,$auto,$fallback)
+{
+    if (Test-InjectedFailure 'doh-write') { throw 'simulated DoH write failure' }
+    $script:dohChanges += $ip
+    $script:dohRegistry[[string]$ip] = [pscustomobject]@{DohTemplate=$template;AutoUpgrade=[bool]$auto;AllowFallbackToUdp=[bool]$fallback}
+}
+function Remove-DnsClientDohServerAddress { param($ServerAddress,$Confirm,$ErrorAction)
+    if (Test-InjectedFailure 'doh-remove') { throw 'simulated DoH remove failure' }
+    $script:dohChanges += $ServerAddress
+    $script:dohRegistry.Remove([string]$ServerAddress)
+}
+function Set-Acl { param($LiteralPath,$AclObject); if (Test-InjectedFailure 'acl') { throw 'simulated ACL failure' } }
 function Protect-FileOwner { param($path) }
 function Copy-Item { param($LiteralPath,$Destination)
-    if ($script:failOn -eq 'copy') { throw 'simulated copy failure' }
+    if (Test-InjectedFailure 'copy') { throw 'simulated copy failure' }
+    if (Test-InjectedFailure 'copy-readonly') {
+        [IO.File]::WriteAllText($Destination, "# test stub`n")
+        [IO.File]::SetAttributes($Destination, [IO.FileAttributes]::ReadOnly)
+        throw 'simulated read-only copy failure'
+    }
     [IO.File]::WriteAllText($Destination, "# test stub`n")
 }
 function Test-AdminOwned { param([string]$path) $true }
 function Get-ProgramFilesRoot { $script:programFilesRoot }
-function Get-ItemPropertyValue { param($LiteralPath,$Name,$ErrorAction) $script:nicNameServer }
+function Get-ItemPropertyValue { param($LiteralPath,$Name,$ErrorAction)
+    if (Test-InjectedFailure 'registry') { throw 'simulated registry query failure' }
+    $script:nicNameServer
+}
 function Test-PhysicalDoh { param($cfg,$wifi) }
 function Get-Programs { param($cfg) @($script:programPaths) }
 function Get-TunMode { param($cfg) $script:tunMode }
 function New-ManagedTaskObject {
     [pscustomobject]@{
         Name = $script:taskName
+        Path = '\'
         State = 'Running'
         Actions = @([pscustomobject]@{
             Execute = $script:nativeShell
@@ -228,6 +282,7 @@ Assert-True (($script:servers -join ',') -eq '198.18.0.2') 'DNS changed with rep
 Reset-Mocks
 $script:tasks[$script:taskName] = [pscustomobject]@{
     Name = $script:taskName
+    Path = '\'
     State = 'Running'
     Actions = @([pscustomobject]@{
         Execute = $script:nativeShell
@@ -436,6 +491,206 @@ try { Invoke-Install $cfg } catch { $message = $_.Exception.Message }
 Assert-True ($message -match 'IPv6 DoH') "IPv6 DoH guard failed: $message"
 Assert-True (!(Test-Path -LiteralPath $installRoot)) 'IPv6 DoH guard left installation directory'
 
+# 17c. Task queries are restricted to the root path and reject arrays.
+Reset-Mocks
+$otherActions = (New-ManagedTaskObject).Actions
+$script:otherFolderTasks = @([pscustomobject]@{Name=$script:taskName;Path='\Other';State='Running';Actions=$otherActions})
+$script:tasks[$script:taskName] = New-ManagedTaskObject
+$stateRestore = [pscustomobject]@{group=$group;interfaceId=$nicId;static=$false;servers=@('192.0.2.1');doh=@()}
+$result = Restore-Host $cfg $stateRestore
+Assert-True ($result.Success -and $result.TaskOk) 'Cross-folder task broke restore'
+Assert-True (!$script:tasks.ContainsKey($script:taskName)) 'Root task was not removed'
+Assert-True ($script:otherFolderTasks[0].State -eq 'Running') 'Other folder task was modified'
+Assert-True (@($script:taskQueries | Where-Object { $_ -ne '\' }).Count -eq 0) 'Task query omitted root path'
+
+Reset-Mocks
+$script:otherFolderTasks = @([pscustomobject]@{Name=$script:taskName;Path='\Other';State='Ready';Actions=(New-ManagedTaskObject).Actions})
+$script:nicNameServer = '192.0.2.1'
+$out = @(Invoke-Install $cfg)
+Assert-True (Test-Path -LiteralPath $installed) 'Other-folder task falsely blocked Install'
+Remove-TestInstallRoot
+
+Reset-Mocks
+$script:tasks[$script:taskName] = New-ManagedTaskObject
+$script:forceDuplicateTasks = $true
+$result = Restore-Host $cfg $stateRestore
+Assert-True (!$result.Success -and !$result.TaskOk) 'Duplicate root task array was not rejected'
+Assert-True ($script:stoppedTasks.Count -eq 0 -and $script:unregistered.Count -eq 0) 'Array reached Stop/Unregister'
+Assert-True ($script:tasks.ContainsKey($script:taskName)) 'Task was removed despite duplicate result'
+
+Reset-Mocks
+$script:failOns = @('task-query')
+$result = Restore-Host $cfg $stateRestore
+Assert-True (!$result.Success -and !$result.TaskOk) 'Task query failure treated as not-found'
+Assert-Warning 'Could not remove the managed scheduled task'
+
+Reset-Mocks
+$script:failOns = @('firewall-query')
+$result = Restore-Host $cfg $stateRestore
+Assert-True (!$result.Success -and !$result.FirewallOk) 'Firewall query failure treated as not-found'
+Assert-Warning 'Could not remove managed firewall rules'
+
+# 17d. DoH restore is independent of the Wi-Fi adapter and idempotent.
+Reset-Mocks
+$script:wifiPresent = $false
+$script:servers = @('198.18.0.2')
+$stateDoh = [pscustomobject]@{group=$group;interfaceId=$nicId;static=$false;servers=@('192.0.2.1');doh=@(
+    [pscustomobject]@{ip='192.0.2.11';present=$false},
+    [pscustomobject]@{ip='192.0.2.12';present=$false})}
+$result = Restore-Host $cfg $stateDoh
+Assert-True ($result.Success -and $result.DohOk) 'Wi-Fi absence blocked DoH restore'
+Assert-True (!$script:dohRegistry.ContainsKey('192.0.2.11')) 'DoH registration was not removed without Wi-Fi'
+Assert-True (($script:servers -join ',') -eq '198.18.0.2') 'IPv4 DNS changed without Wi-Fi adapter'
+Assert-Warning 'not present'
+Reset-Mocks
+$script:servers = @('198.18.0.2')
+$stateDohReplaced = [pscustomobject]@{group=$group;interfaceId='another-adapter';static=$false;servers=@('192.0.2.1');doh=@(
+    [pscustomobject]@{ip='192.0.2.11';present=$false})}
+$result = Restore-Host $cfg $stateDohReplaced
+Assert-True ($result.Success -and $result.DohOk) 'Replaced adapter blocked DoH restore'
+Assert-True (!$script:dohRegistry.ContainsKey('192.0.2.11')) 'DoH registration was not removed after adapter replacement'
+Assert-True (($script:servers -join ',') -eq '198.18.0.2') 'IPv4 DNS changed after adapter replacement'
+Assert-Warning 'replaced'
+
+Reset-Mocks
+$script:dohRegistry['192.0.2.11'] = [pscustomobject]@{DohTemplate=$cfg.wifiDoh;AutoUpgrade=$true;AllowFallbackToUdp=$false}
+$script:dohRegistry['192.0.2.13'] = [pscustomobject]@{DohTemplate=$cfg.wifiDoh;AutoUpgrade=$true;AllowFallbackToUdp=$false}
+$script:dohRegistry['192.0.2.14'] = [pscustomobject]@{DohTemplate=$cfg.wifiDoh;AutoUpgrade=$true;AllowFallbackToUdp=$false}
+$stateIdem = [pscustomobject]@{group=$group;interfaceId=$nicId;static=$false;servers=@('192.0.2.1');doh=@(
+    [pscustomobject]@{ip='192.0.2.11';present=$true;template='https://original.example/dns-query';auto=$true;fallback=$false},
+    [pscustomobject]@{ip='192.0.2.13';present=$false;template='';auto=$false;fallback=$false},
+    [pscustomobject]@{ip='192.0.2.14';present=$true;template=$cfg.wifiDoh;auto=$true;fallback=$false})}
+$result = Restore-Host $cfg $stateIdem
+Assert-True ($result.Success) 'Initial DoH restore failed'
+Assert-True ($script:dohRegistry['192.0.2.11'].DohTemplate -eq 'https://original.example/dns-query') 'DoH snapshot not restored'
+Assert-True (!$script:dohRegistry.ContainsKey('192.0.2.13')) 'DoH registration not removed'
+Assert-True ($script:dohChanges.Count -eq 2) ('Unexpected DoH writes: ' + ($script:dohChanges -join ','))
+$result = Restore-Host $cfg $stateIdem
+Assert-True ($result.Success -and $script:dohChanges.Count -eq 2) 'Repeated DoH restore was not idempotent'
+
+# 17e. Rollback preserves state when cleanup fails, and retry succeeds.
+Reset-Mocks
+$script:nicNameServer = '192.0.2.1'
+$script:failOns = @('start','task-unregister')
+$message = $null
+try { Invoke-Install $cfg } catch { $message = $_.Exception.Message }
+Assert-True ($message -eq 'simulated task start failure') "Original exception masked: $message"
+Assert-True (Test-Path -LiteralPath $installRoot) 'Failed cleanup removed install directory'
+Assert-True (Test-Path -LiteralPath $stateFile) 'Failed cleanup lost state.json'
+Assert-True (Test-Path -LiteralPath (Join-Path $installRoot 'restoring')) 'Failed cleanup lost restoring marker'
+Assert-True (Test-Path -LiteralPath $installed) 'Failed cleanup lost installed script'
+Assert-True ($script:tasks.ContainsKey($script:taskName)) 'Failed cleanup lost task state'
+Assert-Warning 'kept installation directory'
+$script:failOns = @()
+$out = @(Invoke-Uninstall)
+Assert-True (!(Test-Path -LiteralPath $installRoot)) 'Retry Uninstall did not clean preserved install'
+Assert-True (!$script:tasks.ContainsKey($script:taskName)) 'Retry Uninstall left task'
+Remove-TestArchives
+
+Reset-Mocks
+$script:nicNameServer = '192.0.2.1'
+$script:failOns = @('start','firewall-remove')
+$message = $null
+try { Invoke-Install $cfg } catch { $message = $_.Exception.Message }
+Assert-True ($message -eq 'simulated task start failure') "Original exception masked: $message"
+Assert-True ((Test-Path -LiteralPath $stateFile) -and (Test-Path -LiteralPath (Join-Path $installRoot 'restoring'))) 'Firewall rollback failure lost state'
+Assert-True ($script:rules.Count -eq 3) ('Firewall rules not left for retry: ' + $script:rules.Count)
+$script:failOns = @()
+$out = @(Invoke-Uninstall)
+Assert-True (!(Test-Path -LiteralPath $installRoot) -and $script:rules.Count -eq 0) 'Retry Uninstall did not remove firewall rules'
+Remove-TestArchives
+
+Reset-Mocks
+$script:nicNameServer = '192.0.2.1'
+$script:dohRegistry.Remove('192.0.2.11')
+$script:failOns = @('start','doh-remove')
+$message = $null
+try { Invoke-Install $cfg } catch { $message = $_.Exception.Message }
+Assert-True ($message -eq 'simulated task start failure') "Original exception masked: $message"
+Assert-True ((Test-Path -LiteralPath $stateFile) -and (Test-Path -LiteralPath (Join-Path $installRoot 'restoring'))) 'DoH rollback failure lost state'
+Assert-True ($script:dohRegistry.ContainsKey('192.0.2.11')) 'DoH registration state was lost'
+Assert-Warning 'kept installation directory'
+$script:failOns = @()
+$out = @(Invoke-Uninstall)
+Assert-True (!(Test-Path -LiteralPath $installRoot) -and !$script:dohRegistry.ContainsKey('192.0.2.11')) 'Retry Uninstall did not clean preserved install'
+Remove-TestArchives
+
+Reset-Mocks
+$script:nicNameServer = '192.0.2.1'
+$script:failOns = @('copy-readonly')
+$message = $null
+try { Invoke-Install $cfg } catch { $message = $_.Exception.Message }
+Assert-True ($message -eq 'simulated read-only copy failure') "Read-only failure message changed: $message"
+Assert-True (!(Test-Path -LiteralPath $installRoot)) 'Read-only partial file blocked rollback cleanup'
+
+# 17f. Uninstall aborts rather than continuing without the control lock.
+Reset-Mocks
+Remove-TestInstallRoot
+Remove-TestArchives
+[void][IO.Directory]::CreateDirectory($installRoot)
+[IO.File]::WriteAllText((Join-Path $installRoot 'host.json'), '{broken')
+[IO.File]::WriteAllText($stateFile, '{broken')
+$lockPath = Join-Path $installRoot 'control.lock'
+[IO.File]::WriteAllText($lockPath, '')
+$script:tasks[$script:taskName] = New-ManagedTaskObject
+$script:rules[$group+'-DNS-UDP'] = [pscustomobject]@{Name=$group+'-DNS-UDP';Group=$group;Direction='Outbound';Action='Block';Enabled='True'}
+$script:servers = @('198.18.0.2')
+$held = [IO.File]::Open($lockPath,'Open','ReadWrite','None')
+try {
+    $caught = $false
+    try { Invoke-Uninstall -LockWaitMillis 100 } catch { $caught = $true }
+    Assert-True $caught 'Uninstall continued without the host lock'
+    Assert-True (Test-Path -LiteralPath $installRoot) 'Uninstall changed state after lock failure'
+    Assert-True ($script:tasks.ContainsKey($script:taskName)) 'Task removed without lock'
+    Assert-True ($script:rules.ContainsKey($group+'-DNS-UDP')) 'Firewall rule removed without lock'
+    Assert-True (($script:servers -join ',') -eq '198.18.0.2') 'DNS changed without lock'
+} finally {
+    $held.Dispose()
+    Remove-TestInstallRoot
+}
+
+# 17g. Repeated Uninstall is safe.
+Reset-Mocks
+Remove-TestInstallRoot
+Remove-TestArchives
+New-Item -ItemType Directory -Path $installRoot | Out-Null
+[IO.File]::WriteAllText((Join-Path $installRoot 'host.json'), ($cfg | ConvertTo-Json -Depth 8))
+[IO.File]::WriteAllText($stateFile, (@{group=$group;interfaceId=$nicId;static=$true;servers=@('192.0.2.1');doh=@()} | ConvertTo-Json -Depth 8))
+[IO.File]::WriteAllText((Join-Path $installRoot 'control.lock'), '')
+$script:tasks[$script:taskName] = New-ManagedTaskObject
+$script:servers = @('198.18.0.2')
+$out = @(Invoke-Uninstall)
+Assert-True (!(Test-Path -LiteralPath $installRoot)) 'First Uninstall did not archive'
+$out = @(Invoke-Uninstall)
+$archives = @(Get-ChildItem -LiteralPath $script:programFilesRoot -Directory -Filter 'SelectiveTunHost-restored-*')
+Assert-True ($archives.Count -eq 1) ('Repeated Uninstall created extra archive or failed: ' + $archives.Count)
+Remove-TestArchives
+
+# 17h. Query failures are not treated as not-found.
+Reset-Mocks
+$script:ipv6Mode = 'empty'
+$script:failOns = @('dns-query')
+$caught = $false
+try { Invoke-Check $cfg } catch { $caught = $_.Exception.Message -match 'DNS query failure' }
+Assert-True $caught 'IPv6 DNS query failure was treated as empty'
+Reset-Mocks
+$script:failOns = @('registry')
+$message = $null
+try { Invoke-Install $cfg } catch { $message = $_.Exception.Message }
+Assert-True ($message -match 'registry query failure') "Registry query failure masked: $message"
+Assert-True (!(Test-Path -LiteralPath $installRoot)) 'Registry query failure created install dir'
+Reset-Mocks
+$script:failOns = @('doh-query')
+$message = $null
+try { Invoke-Install $cfg } catch { $message = $_.Exception.Message }
+Assert-True ($message -match 'DoH query failure') "DoH query failure masked: $message"
+Assert-True (!(Test-Path -LiteralPath $installRoot)) 'DoH query failure created install dir'
+Reset-Mocks
+$script:failOns = @('task-query')
+$message = $null
+try { Invoke-Install $cfg } catch { $message = $_.Exception.Message }
+Assert-True ($message -match 'task query failure') "Task query failure masked: $message"
+Assert-True (!(Test-Path -LiteralPath $installRoot)) 'Task query failure created install dir'
 # 18. Lock contention and stale state.
 Reset-Mocks
 Remove-TestInstallRoot
@@ -497,7 +752,19 @@ $script:syncCalls = 0
 $script:warnings = @()
 function Sync-Dns { param($c,$m,$id) $script:syncCalls++; throw 'simulated dns failure' }
 Invoke-RunLoop $cfg $loopState 2
-Assert-Warning 'Host synchronization failed'
+Assert-Warning 'Host DNS sync failed'
+Reset-Mocks
+$script:FakeNow = [datetime]::UtcNow
+$script:syncCalls = 0
+$script:guardCalls = 0
+$script:warnings = @()
+function Get-TunMode { param($c) 'wifi' }
+function Sync-Dns { param($c,$m,$id) $script:syncCalls++; throw 'simulated dns failure' }
+function Add-ProgramGuards { param($c,$g) $script:guardCalls++ }
+Invoke-RunLoop $cfg $loopState 242
+Assert-True ($script:guardCalls -eq 2) ('Guard refresh starved by DNS failure: ' + $script:guardCalls)
+Assert-True ($script:syncCalls -ge 2) 'DNS sync was not retried'
+Assert-Warning 'Host DNS sync failed'
 Remove-TestArchives
 Remove-TestInstallRoot
 if (Test-Path -LiteralPath $script:programFilesRoot) { Remove-Item -LiteralPath $script:programFilesRoot -Recurse -Force }

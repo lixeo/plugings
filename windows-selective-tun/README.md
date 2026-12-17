@@ -55,9 +55,7 @@ Windows 11 默认的 Restricted 执行策略会拦截直接运行的 `.ps1`，�
 
 计划任务 `SelectiveTun-WindowsHost` 每 1 秒核对并按需重设 WLAN 的 IPv4 DNS（循环每 0.5 秒一次，DHCP 续租或切换网络后通常 1–2 秒内恢复 `198.18.0.2`），每 2 分钟刷新登记目录的防火墙程序规则。残留的 Wi-Fi IPv6 DNS 不由本工具修改，`Check` 会告警，部署前需关闭 IPv6 DNS/DHCPv6 或单独验收该路径。物理 WLAN 上的 TCP 和 UDP 53、853 受防火墙限制；已有企业 NRPT、其他物理出口、应用自带 DoH 或专用 IPv6 DoH 时需单独核对。
 
-Uninstall 会先无条件停止并注销本工具创建的计划任务，再移除记录在案的本工具防火墙组；仅当原 Wi-Fi 网卡仍存在且 `Id` 一致时恢复 DNS/DoH，否则输出警告并继续清理。`state.json`/`host.json` 缺失或损坏时，Uninstall 仍会尽力清理可确认归属的任务与防火墙规则并归档安装目录；若卸载后仍报告已有安装目录，先核对快照并完成 Uninstall，再重新安装。安装中途失败会自动回滚并移除本次创建的部分安装目录，原始异常会原样抛出。
-
-计划任务 `SelectiveTun-WindowsHost` 每 1 秒核对并按需重设 WLAN 的 IPv4 DNS（循环每 0.5 秒一次，DHCP 续租或切换网络后通常 1–2 秒内恢复 `198.18.0.2`），每 2 分钟刷新登记目录的防火墙程序规则。残留的 Wi-Fi IPv6 DNS 不由本工具修改，`Check` 会告警，部署前需关闭 IPv6 DNS/DHCPv6 或单独验收该路径。物理 WLAN 上的 TCP 和 UDP 53、853 受防火墙限制；已有企业 NRPT、其他物理出口、应用自带 DoH 或专用 IPv6 DoH 时需单独核对。
+Uninstall 与安装回滚会先无条件停止并注销本工具创建的计划任务，再移除记录在案的本工具防火墙组；系统级 DoH 注册始终按快照恢复，仅当原 Wi-Fi 网卡仍存在且 `Id` 一致时恢复其 IPv4 DNS，否则输出警告并继续清理。任一清理步骤未确认成功时保留安装目录、`state.json` 与 `restoring` 标记以便重试；全部清理成功后才归档卸载或移除本次创建的安装目录。`state.json`/`host.json` 缺失或损坏时，Uninstall 仍会尽力清理可确认归属的任务与防火墙规则并归档安装目录。
 
 ## 3. 接入 Windows 和 Clash
 

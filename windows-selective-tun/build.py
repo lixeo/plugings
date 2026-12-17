@@ -32,18 +32,29 @@ def absolute_path(value, env):
         return env[key]
 
     path = re.sub(r"%([^%]+)%", expand, value).replace("/", "\\")
+    parts = path.split("\\")
     if (not re.fullmatch(r"[A-Za-z]:\\.+", path)
             or any(c in path[2:] for c in '*?<>|",:\r\n')
-            or ".." in path.split("\\") or ntpath.dirname(path) == path):
+            or any(part in (".", "..") for part in parts[1:])):
         raise ValueError(f"Expected a specific local Windows path: {value}")
-    return ntpath.normpath(path)
+    normalized = ntpath.normpath(path)
+    if (not re.fullmatch(r"[A-Za-z]:\\.+", normalized)
+            or ntpath.dirname(normalized) == normalized):
+        raise ValueError(f"Expected a specific local Windows path: {value}")
+    return normalized
 
 
 def https_resolver(value, literal=False):
-    u = urlsplit(value)
+    try:
+        u = urlsplit(value)
+        port = u.port
+    except ValueError as exc:
+        raise ValueError("Use an HTTPS DNS endpoint with a valid port") from exc
     if (u.scheme != "https" or not u.hostname or not u.path.strip("/")
             or u.username or u.password or u.fragment or u.query):
         raise ValueError("Use an HTTPS DNS endpoint without credentials, query or fragment")
+    if port is not None and not 1 <= port <= 65535:
+        raise ValueError("Use an HTTPS DNS endpoint with a valid TCP port (1-65535)")
     if literal and ipaddress.ip_address(u.hostname).version != 4:
         raise ValueError("The reference protected tunnel requires an IPv4 DoH bootstrap address")
     return value
