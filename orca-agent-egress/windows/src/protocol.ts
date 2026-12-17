@@ -1,6 +1,6 @@
 export const MAX_EXITS = 16
 export const MAX_RULES = 64
-export const AGENT_ID = /^[a-z][a-z0-9._-]{0,63}$/
+export const AGENT_ID = /^[a-z0-9][a-z0-9._-]{0,63}$/
 export const BOT_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/
 
 export type Exit = { id: string; name: string; url: string; expectedIp: string }

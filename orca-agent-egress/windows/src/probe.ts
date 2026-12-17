@@ -41,7 +41,7 @@ function echo(proxy: URL, target: Echo, signal?: AbortSignal): Promise<string> {
     let settled = false
     const onAbort = () => finish(new Error('timeout'))
     signal?.addEventListener('abort', onAbort, { once: true })
-    const timer = setTimeout(() => finish(new Error('timeout')), 3_000)
+    const timer = setTimeout(() => finish(new Error('timeout')), PROBE_TIMEOUT_MS)
     timer.unref?.()
     function finish(value: string | Error) {
       if (settled) return
@@ -87,6 +87,7 @@ function echo(proxy: URL, target: Echo, signal?: AbortSignal): Promise<string> {
 }
 
 export type EchoRunner = (proxy: URL, target: Echo, signal?: AbortSignal) => Promise<string>
+export const PROBE_TIMEOUT_MS = 3_000
 
 export async function probeExitDetailed(proxyUrl: string, runEcho: EchoRunner = echo): Promise<ProbeOutcome> {
   const proxy = URL.parse(proxyUrl)

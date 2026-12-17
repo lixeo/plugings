@@ -8,14 +8,25 @@ import { promisify } from 'node:util'
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
 import { LOCK_FILE, releaseLockIfOwnedSync, startNativeBridge, tryReclaimStaleLock } from './native-bridge'
 import {
-  BRIDGE_DIR, BRIDGE_FILE, codexTerminalArgs, isStructuredSession, launchOverlay, selectedBot, sign
+  BRIDGE_DIR, BRIDGE_FILE, AGENT_ID_PATTERN, codexTerminalArgs, currentBot, isStructuredSession,
+  launchOverlay, resolveOrcaCli, selectedBot, sign
 } from './native-launcher.mjs'
 import { samplePolicy } from './panel.check.ts'
-import { activateWith } from './worker'
+import { PROBE_TIMEOUT_MS } from './probe'
+import { HOOK_WAIT, NATIVE_HOOK_WAIT, activateWith } from './worker'
 
 const exec = promisify(execFile)
 const primary = samplePolicy.exits[0]
 const secondary = samplePolicy.exits[1]
+const ipByRoute: Record<string, string> = Object.fromEntries(
+  samplePolicy.exits.map(({ url, expectedIp }) => [url, expectedIp])
+)
+const launchEvent = (agent: string, env: Record<string, string> = {}) => ({
+  agent, workspaceId: 'workspace', workspaceKind: 'folder' as const, command: agent, env
+})
+const hostWithPolicy = () => mockHost({
+  storage: { 'egress-policy-v1': JSON.stringify({ revision: 1, policy: samplePolicy }) }
+})
 
 async function tempProfile() {
   const base = tmpdir()
@@ -309,4 +320,110 @@ test('preserves Codex terminal isolation through the configured Node command', a
   assert.equal(isStructuredSession('0'), false)
   assert.equal(isStructuredSession('false'), false)
   assert.equal(isStructuredSession(''), false)
+})
+
+test('resolves the Orca CLI across override, runtime and parent candidates', async () => {
+  const base = join(tmpdir(), 'orca-cli-resolution')
+  const execPath = join(base, 'app', 'orca.exe')
+  const runtime = join(base, 'app', 'resources', 'bin', 'orca.exe')
+  const parent = join(base, 'Resources', 'bin', 'orca.exe')
+  const present = new Set<string>()
+  const exists = (path: string) => present.has(path)
+
+  const custom = join(base, 'custom.exe')
+  assert.equal(resolveOrcaCli({ env: { ORCA_CLI_COMMAND: 'relative/orca.exe' }, execPath, platform: 'win32', exists }), 'orca.exe')
+  assert.equal(resolveOrcaCli({ env: { ORCA_CLI_COMMAND: join(base, 'missing.exe') }, execPath, platform: 'win32', exists }), 'orca.exe')
+  present.add(parent)
+  assert.equal(resolveOrcaCli({ env: {}, execPath, platform: 'win32', exists }), parent)
+  present.add(runtime)
+  assert.equal(resolveOrcaCli({ env: {}, execPath, platform: 'win32', exists }), runtime)
+  present.add(custom)
+  assert.equal(resolveOrcaCli({ env: { ORCA_CLI_COMMAND: custom }, execPath, platform: 'win32', exists }), custom)
+  assert.equal(resolveOrcaCli({ env: { ORCA_CLI_COMMAND: 'relative/orca.exe' }, execPath, platform: 'win32', exists }), runtime)
+  assert.equal(AGENT_ID_PATTERN.test('1-bot'), true)
+  assert.equal(AGENT_ID_PATTERN.test('Bot'), false)
+})
+
+test('currentBot uses the discovered CLI when ORCA_CLI_COMMAND is absent or relative', async () => {
+  const base = join(tmpdir(), 'orca-cli-resolution')
+  const execPath = join(base, 'app', 'orca.exe')
+  const runtime = join(base, 'app', 'resources', 'bin', 'orca.exe')
+  const calls: string[] = []
+  const run = async (file: string) => {
+    calls.push(file)
+    return { stdout: JSON.stringify({ ok: true, result: { bots: [{ id: 'bot-one', self: true }] } }) }
+  }
+  assert.equal(await currentBot({ env: { ORCA_CLI_COMMAND: 'relative/orca.exe' }, execPath, platform: 'win32', exists: (path) => path === runtime, run }), 'bot-one')
+  assert.deepEqual(calls, [runtime])
+  await assert.rejects(
+    currentBot({ env: {}, execPath, platform: 'win32', exists: () => false, run: async () => { throw new Error('ENOENT') } }),
+    /查询失败或超时/
+  )
+})
+
+test('waits for a slow proxy probe instead of refusing a cold start', async () => {
+  const primary = samplePolicy.exits[0]
+  const worker = await mountWorker({ default: (api) => activateWith(api, {
+    probe: async (url) => {
+      await new Promise<void>((resolve) => setTimeout(resolve, url === primary.url ? 1_400 : 10))
+      return ipByRoute[url] ?? null
+    },
+    agents: async () => [],
+    bots: async () => []
+  }) }, { host: hostWithPolicy() })
+  try {
+    assert.equal(HOOK_WAIT < 2_000, true)
+    assert.equal(NATIVE_HOOK_WAIT >= PROBE_TIMEOUT_MS, true)
+    assert.equal((await worker.hooks.fire('agent.launch.before', launchEvent('dsh'))).kind, 'continue')
+  } finally {
+    await worker.deactivate()
+  }
+})
+
+test('distinguishes a pending probe from a failed verification', async () => {
+  const worker = await mountWorker({ default: (api) => activateWith(api, {
+    probe: (url) => url === primary.url ? new Promise<string | null>(() => {}) : Promise.resolve(ipByRoute[url] ?? null),
+    agents: async () => [],
+    bots: async () => []
+  }) }, { host: hostWithPolicy() })
+  try {
+    const started = Date.now()
+    const decision = await worker.hooks.fire('agent.launch.before', launchEvent('dsh'))
+    assert.equal(decision.kind, 'deny')
+    if (decision.kind === 'deny') assert.match(decision.reason, /仍在校验/)
+    assert.ok(Date.now() - started < 2_500)
+  } finally {
+    await worker.deactivate()
+  }
+})
+
+test('native route waits for the full probe timeout budget', async () => {
+  const fixture = await tempProfile()
+  const policy = {
+    ...samplePolicy,
+    native: {
+      chatDefault: { exitId: primary.id, mode: 'proxy' as const },
+      chatRules: [], botDefault: null, botRules: []
+    }
+  }
+  const host = mockHost({ storage: { 'egress-policy-v1': JSON.stringify({ policy, revision: 1 }) } })
+  const started = Date.now()
+  const worker = await mountWorker({ default: (api) => activateWith(api, {
+    probe: async (url) => {
+      await new Promise<void>((resolve) => setTimeout(resolve, url === primary.url ? 2_950 : 10))
+      return url === primary.url ? primary.expectedIp : secondary.expectedIp
+    },
+    agents: async () => [],
+    bots: async () => [],
+    startBridge: (resolve) => startNativeBridge(fixture.path, resolve)
+  }) }, { host })
+  try {
+    await worker.request('egress.read', { refresh: false })
+    const overlay = await launchOverlay(fixture.path, 'codex', async () => null)
+    assert.ok(Date.now() - started >= 2_800)
+    assert.equal(overlay.HTTPS_PROXY, primary.url)
+  } finally {
+    await worker.deactivate()
+    await fixture.remove()
+  }
 })

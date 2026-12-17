@@ -1,10 +1,10 @@
 import { execFile } from 'node:child_process'
-import { existsSync } from 'node:fs'
-import { dirname, isAbsolute, join } from 'node:path'
+import { isAbsolute } from 'node:path'
 import { promisify } from 'node:util'
 import type { OrcaWorkerApi } from 'orca/worker'
 import { isIsolatedTestBridgeProfile, isSameOrInside, isStrictlyInside, startNativeBridge } from './native-bridge'
-import { probeExit } from './probe'
+import { resolveOrcaCli } from './native-launcher.mjs'
+import { PROBE_TIMEOUT_MS, probeExit } from './probe'
 import {
   activeExitIds, canonicalIp, effectiveNativeRule, effectiveRule, health, launchEnvironment,
   parseExit, parseSavedPolicy, requiredExits, type Sample
@@ -15,8 +15,10 @@ import {
 } from './protocol'
 
 const POLICY_KEY = 'egress-policy-v1'
-const HOOK_WAIT = 1_200
-const NATIVE_HOOK_WAIT = 2_800
+// Orca enforces a 2 s deadline per hook; keep the wait budget below it.
+export const HOOK_WAIT = 1_800
+// The native launcher route is an HTTP bridge, so its budget covers the full probe timeout.
+export const NATIVE_HOOK_WAIT = PROBE_TIMEOUT_MS + 500
 const CHECK_PERIOD = 20_000
 const STATUS_BAR_TEXT_LIMIT = 64
 const STATUS_BAR_TOOLTIP_LIMIT = 256
@@ -37,15 +39,7 @@ type Dependencies = {
 }
 
 async function orcaQuery(args: string[]) {
-  const name = process.platform === 'win32' ? 'orca.exe' : 'orca'
-  const runtime = dirname(process.execPath)
-  const cliOverride = process.env.ORCA_CLI_COMMAND
-  const candidates = [
-    cliOverride && isAbsolute(cliOverride) ? cliOverride : undefined,
-    join(runtime, 'resources', 'bin', name),
-    join(runtime, '..', 'Resources', 'bin', name)
-  ]
-  const executable = candidates.find((path) => path && existsSync(path)) ?? (process.platform === 'linux' ? 'orca-ide' : name)
+  const executable = resolveOrcaCli()
   const { stdout } = await run(executable, [...args, '--environment=local', '--json'], {
     timeout: 6_000, maxBuffer: 2_000_000, windowsHide: true
   })
@@ -229,6 +223,21 @@ export function activateWith(orca: OrcaWorkerApi, dependencies: Partial<Dependen
     return exits.filter((exit) => health(exit, samples.get(exit.url)).status !== 'verified')
   }
 
+  function blockedReason(exits: Exit[]) {
+    const pending = exits.filter((exit) => {
+      const status = health(exit, samples.get(exit.url)).status
+      return status === 'pending' || status === 'stale'
+    })
+    const failed = exits.filter((exit) => !pending.includes(exit))
+    const parts: string[] = []
+    if (failed.length) parts.push('所需出口未通过校验 · ' + failed.map(({ name }) => name).join('、'))
+    if (pending.length) {
+      parts.push((failed.length ? '仍在校验 · ' : '所需出口仍在校验，请稍后重试 · ') +
+        pending.map(({ name }) => name).join('、'))
+    }
+    return parts.join('；')
+  }
+
   async function decide(agent: string | null) {
     const deadline = Date.now() + HOOK_WAIT
     const failed = await loadingError(deadline)
@@ -240,7 +249,7 @@ export function activateWith(orca: OrcaWorkerApi, dependencies: Partial<Dependen
     const policy = saved.policy
     const blocked = unverified(requiredExits(policy, agent))
     if (blocked.length) {
-      return { deny: (agent?.trim() || '未知 Agent') + ' 所需出口未通过校验 · ' + blocked.map(({ name }) => name).join('、') }
+      return { deny: (agent?.trim() || '未知 Agent') + ' ' + blockedReason(blocked) }
     }
     if (!agent?.trim()) return { proxy: undefined }
     const rule = effectiveRule(policy, agent)
@@ -270,7 +279,7 @@ export function activateWith(orca: OrcaWorkerApi, dependencies: Partial<Dependen
     if (chosen === 'identify-bot') return { kind: chosen }
     providersSeen.add(target.agent)
     if (chosen && unverified([chosen.exit]).length) {
-      return { kind: 'deny', reason: '所需出口未通过校验 · ' + chosen.exit.name }
+      return { kind: 'deny', reason: blockedReason([chosen.exit]) }
     }
     return { kind: 'allow', env: launchEnvironment({}, target.agent, chosen?.proxy) }
   }
