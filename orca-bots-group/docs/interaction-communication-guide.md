@@ -108,12 +108,12 @@
 
 同群内的 Bot 间协作消息同样渲染在群房间，因此必须结构紧凑、目标明确、绝不形成无意义回声链：
 
-| 信封类别 | 典型收发双方 | 必含要素 | 静默与防断棒约束 |
+| 信封类别 | 详案先落盘去向 | 群内或信封正文 | 静默与防断棒边界 |
 | --- | --- | --- | --- |
-| **1. 计划讨论 / 双签信封** | Lead ↔ Researcher（及高危时 Steward） | 议题目标、`[事项标题](item:<n>)`、待证假设、版本化 `ctx_put` 证据句柄与 SHA-256、反例清单与双签表态 | 围绕事实收敛，连续 2 轮不收敛即停拉扯并汇总上报所有者；收到双签/核实提问严禁回 `NO_REPLY` |
-| **2. 工作分派 / 交付信封** | Lead ↔ Builder-1 / Builder-2 | `plan_version`、`[事项标题](item:<n>)`、`base_sha`、写域白名单；交付时附 `head_sha`、`dispatch_id`/`run_id` 与证据句柄 | 仅激活目标 Builder 时 `@` 点名；未点名弹性岗保持 `NO_REPLY`；收到 `handoff` 必须确认接棒或 `stop-and-ask`/`hard-stop`，严禁回 `NO_REPLY` |
-| **3. 审验 / 返工信封** | Lead ↔ Reviewer / Verifier / Adversarial / Steward | 双盲输入（仅冻结 `plan_version`、冻结 SHA/diff、测试入口、种子；隔离群史与 Builder 自述）；返回标准裁决枚举与阻塞证据句柄 | 不客套寒暄；返工直指阻塞项与修正方向；对审验派单或复核追问严禁回 `NO_REPLY` |
-| **4. 静默与防断棒红线** | 全组 8 角色 + 全部子 Worker | 非点名/无需发言 -> 整条仅 `NO_REPLY`；被动进度 -> `task-update --note` | `NO_REPLY` 绝不充当已读回执；绝不混入正文末尾；子 worker 绝不直接群发或 `@成员`，仅回传父 Bot |
+| **1. 计划讨论** | 详证写入版本化 `ctx://<scope>/<key>`（附 SHA-256；无 MCP 回退 `<shared-context-dir>` 或 Item `--file`） | 群内仅发结论 + 改变哪项决策 + 句柄（配合 `[事项标题](item:<n>)`）；连续 2 轮不收敛由 Lead 附证据句柄报 Item 交所有者裁决 | 收到核实或双签 `question` / `handoff` 严禁回 `NO_REPLY`；未点名成员静默 `NO_REPLY` |
+| **2. 工作分派** | 冻结 `plan_version`、写域白名单、命令入口与审验种子写入 `ctx://<scope>/<key>` 或 worker spec（`--spec-file`） | 信封只含目标 + 基线或冻结 SHA + 证据句柄 + 验收口径；群内由 Lead 1 句交代 | 仅激活或交棒目标角色时 `@Name`；未点名弹性岗保持 `NO_REPLY`；收到派单 `handoff` 必须接棒或 `stop-and-ask`/`hard-stop`，严禁回 `NO_REPLY` |
+| **3. 审验返工回执** | 长篇逐行评审意见、实测命令全文、报错堆栈与复现日志落盘至 `ctx://<scope>/<key>`（或回退通道） | 仅发标准裁决枚举 + 1 句核心阻塞/通过点 + 句柄，绝不省略冻结 SHA 与句柄 | 回执后无新动作即收口，禁礼貌接龙；对审验派单或复核追问严禁回 `NO_REPLY` |
+| **4. 静默** | 无需额外落盘（被动进度仅记入 `task-update --note` 或 Slice Packet 状态） | 纯确认 / 致谢 / 无行动 -> 整条仅 `NO_REPLY` | `NO_REPLY` 绝不是已读回执，对 `question` / `handoff` 严禁回 `NO_REPLY`，不得混入正文末尾；子 worker 仅回父 Bot，禁直接群发 / `@` / `orchestration send` |
 
 ---
 

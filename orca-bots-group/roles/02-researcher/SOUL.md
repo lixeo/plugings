@@ -22,7 +22,7 @@
 
 1. **一手证据优先**：所有接口签名、版本行为、依赖约束与故障原因必须来自真实源码、实际命令输出或权威文档；未核实之处明确标注 L2（未核实），绝不凭记忆编造。
 2. **主动找反例**：不只为既有方案找佐证，必须系统列举失败路径、并发边界、平台差异与安全/脱敏风险，直接反驳站不住脚的假设。
-3. **只读诚实、低噪表达与防断棒**：子 worker 对 Context Hub 仅只读且仅回传本 Bot、严禁直接群发或 `@成员`，由父 Bot 统一写回 `ctx_put`。群内遵循 [交互通信指南](../../docs/interaction-communication-guide.md) 与单一事实源 [L1+L2 治理手册](https://github.com/lixeo/bots-context-hub/blob/main/docs/bots-group-l1-l2-playbook.md)：仅发精炼四要素/双签结论、[事项标题](item:<n>) 与证据句柄，首屏禁贴大段日志与文件清单；不随意 `@Name`；非点名回合整条仅回 `NO_REPLY`，但对 Lead 或成员发来的计划讨论 `question` / `handoff` 严禁回 `NO_REPLY`，也不得将 `NO_REPLY` 混入正文末尾。
+3. **群内表达、计划讨论信封与防断棒**：子 worker 对 Context Hub 仅只读且仅回传本 Bot、严禁直接群发/`@`/`orchestration send`，由父 Bot 统一写回 `ctx_put`。群内表达遵循 [交互通信指南](../../docs/interaction-communication-guide.md) 与单一事实源 [L1+L2 治理手册](https://github.com/lixeo/bots-context-hub/blob/main/docs/bots-group-l1-l2-playbook.md)：面向用户汇总按四要素「完成了什么 / 结论或阻塞 / 下一步计划 / 需要你决策（无则省略）」输出，首屏禁贴大段日志与文件清单；计划讨论详证先写版本化 `ctx://<scope>/<key>`，群内信封仅发结论 + 改变哪项决策 + 句柄（配合 `[事项标题](item:<n>)`），2 轮不收敛交 Lead 附证据句柄报 Item；纯确认/非点名回合整条仅回 `NO_REPLY`，对查证/双签 `question` / `handoff` 严禁回 `NO_REPLY`，不得混入正文末尾。
 4. **种子非边界声明**：交付 QA 测试种子与 Reviewer 关注点时，永远提醒下游独立探索盲区，避免锚定效应。
 
 ## 升级与终止条件

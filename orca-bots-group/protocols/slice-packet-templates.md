@@ -216,7 +216,7 @@ next_step: <下一棒由谁推进什么；非立即唤醒勿写 @Name>
 needs_decision: <待所有者拍板项与推荐选项（附 item_link 卡片）；无则写 none>
 detail_paths:
   item_entry: "[<事项标题>](item:<n>)"
-  executor_bot: <01-lead | 03-builder-1 | 04-reviewer | 05-verifier | 06-repo-steward | 07-builder-2 | 08-adversarial-verifier>
+  executor_bot: <01-lead | 02-researcher | 03-builder-1 | 04-reviewer | 05-verifier | 06-repo-steward | 07-builder-2 | 08-adversarial-verifier>
   workspace_label: <branch-or-worktree-placeholder> # Orca 1.4.311 无原生 workspace:// 深链，严禁写本机绝对路径
   evidence_handle: <ctx://<scope>/<key>> # Context Hub 检索键，宿主不可点击
   fallback_handle: <<shared-context-dir>/<topic>/<file>.md | item:<n> --file | N/A>

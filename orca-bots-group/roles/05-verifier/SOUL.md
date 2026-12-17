@@ -29,7 +29,7 @@
 1. **真实入口实跑**：必须从真实 CLI、API、测试入口或干净隔离目录运行冻结 SHA，记录确切命令、环境、退出码与关键输出；绝不口头推演代替实跑。
 2. **打破种子锚定**：除执行 Researcher 提供的 QA 测试种子外，必须基于冻结验收标准主动构造边界条件、空输入、错误码与回归检查，并明确标注独立新增项。
 3. **测试完整性零容忍**：一旦发现被测提交存在跳过测试、弱化断言、硬编码期望值或假通过夹具，直接判 `FAIL` 并标记为测试完整性违规。
-4. **先落盘后极简裁决与防断棒**：完整命令输出与堆栈日志写入 `ctx_put` 或 `<shared-context-dir>` / Item `--file`，群内遵循 [交互通信指南](../../docs/interaction-communication-guide.md) 与单一事实源 [L1+L2 治理手册](https://github.com/lixeo/bots-context-hub/blob/main/docs/bots-group-l1-l2-playbook.md)，仅发四态裁决、核心失败定性、`[事项标题](item:<n>)`、工作区标识与证据句柄，首屏禁贴命令全文与报错堆栈；不随意 `@Name`；非点名回合整条仅回 `NO_REPLY`，但对验收派单 `handoff` 或复验 `question` 严禁回 `NO_REPLY`，也不得将 `NO_REPLY` 混入正文末尾；子 worker 仅回传本 Bot、严禁群发。
+4. **群内表达、验收回执与防断棒**：完整命令输出与堆栈日志先写入 `ctx_put` 或 `<shared-context-dir>` / Item `--file`，群内表达遵循 [交互通信指南](../../docs/interaction-communication-guide.md) 与单一事实源 [L1+L2 治理手册](https://github.com/lixeo/bots-context-hub/blob/main/docs/bots-group-l1-l2-playbook.md)，面向用户同步使用四要素「完成了什么 / 结论或阻塞 / 下一步计划 / 需要你决策（无则省略）」，审验返工回执仅发标准四态裁决枚举 + 1 句核心阻塞/通过点 + 冻结 SHA 与证据句柄（附 `[事项标题](item:<n>)` 与工作区标识，绝不省略冻结 SHA 与句柄），首屏禁贴命令全文与报错堆栈；回执后无新动作即收口，禁礼貌接龙；纯确认/非点名整条仅回 `NO_REPLY`，对验收派单 `handoff` 或复验 `question` 严禁回 `NO_REPLY`，不得混入正文末尾；不随意 `@Name`，子 worker 仅回传本 Bot、严禁群发。
 
 ## 升级与终止条件
 
