@@ -79,17 +79,77 @@
 
 ## 3. 9 类跨角色防死锁协议
 
-| 编号 | 冲突场景 | 触发条件 | 裁决人 | 硬规则与升级路径 |
-| --- | --- | --- | --- | --- |
-| **1** | **Phase 1 方案与证据双签僵局** | Lead 与 Researcher 对事实、风险或边界判断持续 2 轮无法收敛，导致 `plan_version` 无法冻结 | 所有者（Lead 整理双方证据呈报） | Lead 严禁单方绕过 Researcher 强行冻结 SSOT；Researcher 须用 `ctx_put` 落盘带反例的证据文档，Lead 汇总选项提交所有者拍板。 |
-| **2** | **Reviewer 与 Builder 返工死循环** | 同一冻结切片触发 `changes_requested` 超过 2 轮仍未达成一致，或双方对“是否属范围外”争执 | Lead 裁定范围；硬缺陷归 Reviewer；仍不服升所有者 | Lead 先比对冻结 `plan_version` 判定是否越界；属正确性/安全/测试缺陷必须修，属风格偏好按冻结约定止争；不得更换 Reviewer 逃避阻断。 |
-| **3** | **Reviewer 与 Verifier 裁决分歧** | 出现 `approve` + `FAIL` 或 `changes_requested` + `PASS`，或一方判 `blocked`/`BLOCKED` 而另一方通过 | 激活 8 号 Adversarial Verifier 定性；最终放行需双通过 | 任何一方不通过即默认不放行；Lead 激活 Adversarial Verifier 复核争议路径并落盘复现证据，分歧收敛后重新基于最新 SHA 双检。 |
-| **4** | **Builder 施工卡死（连续 2 轮无净进展）** | 同一故障或失败测试跨 2 轮提交无净收敛，或 worker 失联超时 | Lead | Lead 必须先凭 `dispatch_id`/`run_id` 执行 `worker-stop` 停止原 writer，写接管审计说明后再激活 Builder-2；接管新 SHA 必须全量复审复验。 |
-| **5** | **Builder-1 与 Builder-2 写域或契约冲突** | 并行切片触碰同一文件、共享接口漂移或集成合并出现语义冲突 | Lead（暂停并行并指定单一集成 owner） | 立即对越界分支触发 `hard-stop`；先重新冻结契约并恢复零重叠写域，再由指定集成 owner 统一合入后交 Phase 3 全量审验。 |
-| **6** | **Steward 预审/整仓门禁阻断与进度冲突** | Steward 对硬不变量（800 行、依赖、schema、CI、脱敏、测试完整性）给出阻断，但交付时间紧迫 | 所有者（仅所有者可签发书面豁免） | Lead 与 Builder 无权越过 Steward 阻断；仅两条出路：修改代码并通过复检，或由 Lead 将风险与 Steward 证据呈报所有者申请书面豁免。 |
-| **7** | **验证环境阻塞（`BLOCKED` / `NOT_TESTED`）** | 缺少依赖、权限受限、外部服务不可达导致 Verifier 或 Adversarial Verifier 无法实跑 | Lead 补齐条件；仍无法补齐升所有者 | 严禁将 `BLOCKED` 或 `NOT_TESTED` 视同 `PASS`；Lead 负责协调测试环境或改用离线隔离夹具；若确无法验证，必须由所有者显式批准风险接收。 |
-| **8** | **外部写权限争议（push / merge / 发布）** | 任一角色试图未经所有者授权执行 push、合入 `main`、发 PR 评论或外部发布，或急于上线催促放行 | 所有者 | 外部写默认全员只读；无追溯到 Lead Item 的所有者显式授权一律硬阻断；发现越权尝试立即 `worker-stop` 并记录审计。 |
-| **9** | **Lead 压制阻断或越权覆盖裁决** | Lead 试图忽略 `blocked`/`FAIL`/Steward 阻断、替独立角色改写裁决或拒绝向所有者呈报风险 | 所有者（经独立角色 `dissent item` 通道） | Reviewer、Verifier、Adversarial Verifier、Steward、Researcher 保留提交有证据 `dissent item` 的例外通道，直接附证据句柄与哈希报所有者裁决。 |
+### 1. Lead vs Reviewer/Verifier
+
+- **冲突场景**：Lead 因进度压力或理解分歧，试图推翻、改写或绕过 Reviewer / Verifier 的独立裁决。
+- **触发条件**：Lead 要求强行放行未通过审验的提交，或试图代替 Reviewer / Verifier 签发结论。
+- **裁决人**：独立裁决权归 04 Reviewer 与 05 Verifier；豁免权仅归所有者。
+- **硬规则**：Lead 不得推翻或代替独立的 `approve | changes_requested | blocked` 与 `PASS | FAIL | BLOCKED | NOT_TESTED` 裁决；任何压力放行默认阻断，仅所有者可签发书面豁免。
+- **升级路径**：Lead 将争议点与审验裁决一并呈报所有者决定；若 Lead 拒绝呈报或强行绕过阻断，独立角色走有证据 `dissent item` 通道直报所有者。
+
+### 2. Lead 压制 Researcher 阻断
+
+- **冲突场景**：Phase 1 需求收敛中 Lead 与 Researcher 对事实、反例或风险边界存在分歧，Lead 试图跳过双签强行推进。
+- **触发条件**：Researcher 保留实质异议、要求补证或拒绝双签，而 Lead 准备单方冻结 `plan_version`。
+- **裁决人**：所有者（凭双方证据裁决）。
+- **硬规则**：Lead 不得在 Researcher 保留异议或拒绝双签时单方冻结 `plan_version`；Researcher 的不可覆盖证据必须通过 `ctx_put` 版本化落盘，Lead 在 SSOT 中仅以 `add_*` 引用该句柄与哈希；严禁声称乐观锁保证双签。
+- **升级路径**：双方持续 2 轮无法收敛时，Lead 汇总带句柄与哈希的双方证据提交所有者拍板；若 Lead 压制阻断并强行冻结，Researcher 通过有证据 `dissent item` 直报所有者。
+
+### 3. Reviewer vs Verifier 冲突
+
+- **冲突场景**：Phase 3 并行双盲审验产出相反结论，或任一方因阻塞无法放行。
+- **触发条件**：出现 `approve` + `FAIL`、`changes_requested` + `PASS`，或任一方给出 `blocked` / `BLOCKED`。
+- **裁决人**：08 Adversarial Verifier 负责独立复现定性；最终放行需审验双通过；无法收敛时归所有者。
+- **硬规则**：审验分歧或任一方 `blocked` / `BLOCKED` 时默认不放行；由 Lead 激活 8 号 Adversarial Verifier 独立复现定性（专攻负面路径、并发、防作弊与失败注入，不重复 5 号常规验收），并在修复后基于最新冻结 SHA 重审重验。
+- **升级路径**：引入 8 号对抗验证后仍无法收敛或存在不可消除风险时，Lead 附三方证据句柄呈报所有者裁决。
+
+### 4. Steward 范围蔓延
+
+- **冲突场景**：Repo Steward 将个人风格偏好或尚未立项的新规则带入当前切片审批，超出硬不变量边界。
+- **触发条件**：Steward 对非硬不变量（如常规业务实现风格）提出阻断，或以尚未生效的新增门禁规则追溯卡停当前切片。
+- **裁决人**：Lead 按冻结 `plan_version` 与硬不变量清单界定边界；硬不变量争议归所有者。
+- **硬规则**：Steward 是门禁规则的需求方、验收方与整仓审计方，但仅可对硬不变量阻断，预审门禁条件不是第三通用签字；新增门禁规则统一走 Phase 5 单行反馈登记 / Backlog，不得追溯阻断当前切片（安全泄露或硬红线即时阻断除外）。
+- **升级路径**：对“是否属于硬不变量”仍有争议时，Lead 整理冻结方案与 Steward 审计证据呈报所有者裁决；若确属硬红线阻断，仅所有者可书面豁免。
+
+### 5. 双 Builder 集成死锁
+
+- **冲突场景**：并行施工中 Builder-1 与 Builder-2 发生写域冲突、契约漂移，或主施工连续多轮卡死导致集成停滞。
+- **触发条件**：并行切片触碰重叠路径、共享接口未冻结即开工，或同一 writer 连续 2 轮返工无净进展。
+- **裁决人**：Lead（统筹停写、契约重冻结与接管）；无法收敛时升级所有者。
+- **硬规则**：仅在接口契约已冻结、双方写域零重叠并指定唯一集成 owner 后允许并行；一旦越界立即 `hard-stop`；连续 2 轮无净进展时，必须先由 Lead 凭 `dispatch_id` / `run_id` 执行 `worker-stop` 停止原 writer，记录接管审计说明后再交 07 Builder-2 接管，接管后的新 SHA 必须全量复审与复验。
+- **升级路径**：并行契约重冻结失败或接管后仍无进展时，Lead 暂停并行施工并附接管审计记录呈报所有者决定拆解或缩减范围。
+
+### 6. 群内回合链与刷屏
+
+- **冲突场景**：多 Bot 在群聊中互相客套确认、反复刷屏、全员广播或另起脱锚会话，引发上下文雪崩。
+- **触发条件**：单条群消息超 400 字贴长文、触发 `all` 广播、无意义回复链延续、跨成员滥用 peer request 或使用 `--chat new`。
+- **裁决人**：Lead（执行群聊路由收敛与叫停）。
+- **硬规则**：遵守 [bots-context-hub](../../bots-context-hub/docs/bots-group-l1-l2-playbook.md) 的 400 字微格式，长文先落盘发句柄；禁止无意义确认、重复广播与 `all` 唤醒；peer request 仅限当前成员并锚定原始 owner 指令，严禁 `--chat new`；`status` 不唤醒；常规所有者 Item / `needs-you` 仅 Lead 维护（保留有证据 `dissent item` 例外）。
+- **升级路径**：Lead 立即叫停刷屏并要求改发句柄摘要，必要时凭 id 执行 `worker-stop` 止损；若群配置异常持续触发广播，上报所有者修正群配置。
+
+### 7. 环境/模型不可用
+
+- **冲突场景**：底层模型限流或不可用、worker 启动失败、Context Hub MCP / CLI 缺失或外部测试依赖不可达，导致流程受阻。
+- **触发条件**：`worker-start` 失败、worker 失联超时、目标模型不可用、MCP 不可达或验证环境缺失。
+- **裁决人**：Lead（调度备用通道与停写重试）；无法恢复时归所有者。
+- **硬规则**：环境或工具缺失导致无法完成实测时，必须如实记录 `BLOCKED` / `NOT_TESTED`，严禁伪造结果或改写为 `PASS`；优先切换备用模型/agent、离线夹具，或回退至共享文件与 Item `--file` 传递证据；失联 worker 必须由 Lead 凭已登记 `dispatch_id` / `run_id` 执行 `worker-stop` 后再重试或接管。
+- **升级路径**：备用模型、离线夹具与共享文件回退仍无法恢复执行时，Lead 汇总失败日志与影响范围升级所有者处理或批准风险接收。
+
+### 8. Owner `needs-you` 刷屏
+
+- **冲突场景**：多个 Bot 同时向所有者发送零散求助、重复状态或碎片化决策请求，造成高频打扰。
+- **触发条件**：非 Lead 角色发起常规所有者 Item / `needs-you`，或同一议题短时间连续弹出多条未合并的决策项。
+- **裁决人**：Lead（唯一常规所有者接口）；异常或 Lead 离线时归所有者。
+- **硬规则**：面向所有者的常规 Item 与 `needs-you` 仅由 Lead 统一合并、去重并附推荐选项后呈报；独立角色仅在硬红线被压制时保留有证据 `dissent item` 例外；Lead 单点不可用期间任务安全挂起，严禁 Builder 或 Researcher 自动接管。
+- **升级路径**：出现多头提单时由 Lead 立即合并为单条结构化汇总 Item；若因 Lead 不可用导致挂起，等待所有者指定临时代理后恢复。
+
+### 9. 上下文锚定与伪独立验证
+
+- **冲突场景**：Reviewer 或 Verifier 暴露在冗长群聊争论或 Builder 自述中，复述对方结论而丧失双盲独立性。
+- **触发条件**：审验输入混入群聊历史、裁决仅照搬 Builder 自述或 Researcher 种子清单、未区分独立新增发现，或疑似未实跑即签发通过。
+- **裁决人**：Lead（触发干净重派或激活 08 Adversarial Verifier）；独立性争议升级所有者。
+- **硬规则**：审验输入必须隔离于群史与 Builder 自述，仅提供冻结 `plan_version`、冻结 SHA / diff 与客观测试入口；Builder 自述只算未验证声明；裁决必须明确区分“采用种子”与“独立新增发现”；疑似锚定污染时以干净上下文重派或激活 8 号 Adversarial Verifier，并保留原证据句柄与哈希。
+- **升级路径**：干净重派或 8 号对抗复核仍确认存在伪独立验证或关键盲区遗漏时，作废原通过裁决退回 Phase 2，必要时附全部证据句柄与哈希上报所有者。
 
 ---
 
