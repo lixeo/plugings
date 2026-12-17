@@ -70,9 +70,15 @@ def main(argv):
         if not admin:
             if args.stdin_json and args.prompt is not None:
                 parser.error("请选择一种任务输入方式")
-            prompt = json.loads(sys.stdin.buffer.read().decode("utf-8-sig")) if args.stdin_json else args.prompt
-            if args.stdin_json and not isinstance(prompt, str):
-                parser.error("标准输入应为一个 JSON 字符串")
+            if args.stdin_json:
+                try:
+                    prompt = json.loads(sys.stdin.buffer.read().decode("utf-8-sig"))
+                except (ValueError, UnicodeError):
+                    raise AskError("INVALID_INPUT", "标准输入必须是一个 UTF-8 JSON 字符串。") from None
+                if not isinstance(prompt, str):
+                    raise AskError("INVALID_INPUT", "标准输入必须是一个 UTF-8 JSON 字符串。")
+            else:
+                prompt = args.prompt
             result = manage(owner, args.request_id, prompt)
         elif args.action == "adopt":
             if not args.sample:

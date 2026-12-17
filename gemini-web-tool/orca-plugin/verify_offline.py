@@ -150,6 +150,34 @@ async def check_legacy_close(work, operator):
     print("legacy close: missing private form revoked the active loopback lease and repeated close left no signal")
 
 
+class PluginNotPrepared(RuntimeError):
+    """The plugin manifest is still the unresolved template."""
+
+
+def prepared_server(manifest_path=None):
+    """Read the prepared Orca plugin manifest and return its MCP server entry."""
+    path = Path(manifest_path) if manifest_path is not None else ROOT / "plugin" / "orca-plugin.json"
+    try:
+        manifest = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        raise PluginNotPrepared(
+            f"无法读取插件清单 {path}：{error}。请先在该目录运行 prepare.py 准备插件"
+            "（源码检出可先运行 orca-plugin/build_release.py 生成完整发布 ZIP）。"
+        ) from None
+    try:
+        [server] = manifest["contributes"]["mcpServers"]
+        command, args = server["command"], server["args"]
+        prepared = isinstance(command, str) and command != "gemlatch-prepare-required" and isinstance(args, list) and bool(args)
+    except (KeyError, TypeError, ValueError):
+        prepared = False
+    if not prepared:
+        raise PluginNotPrepared(
+            f"插件尚未准备：{path} 中的 mcpServers 仍指向 gemlatch-prepare-required 或缺少 command/args。"
+            "请先运行 prepare.py；若无法联网下载官方 GemLatch 归档，可用 --gemlatch-zip 指定本机归档。"
+        )
+    return server
+
+
 async def verify(base):
     home, local, roaming = (base / part for part in ("模拟用户", "本地数据", "漫游数据"))
     child_env = {"USERPROFILE": str(home), "LOCALAPPDATA": str(local), "APPDATA": str(roaming)}
@@ -162,8 +190,7 @@ async def verify(base):
     for folder, identity in ((bot_home, owner), (other_home, other)):
         (folder / "bot.json").write_text(json.dumps({"id": str(identity)}), encoding="utf-8")
 
-    manifest = json.loads((ROOT / "plugin" / "orca-plugin.json").read_text(encoding="utf-8"))
-    [server] = manifest["contributes"]["mcpServers"]
+    server = prepared_server()
     command = [server["command"], *server["args"][:-1]]
     with patch.dict(os.environ, child_env):
         from gemlatch_queue import directory, read, write
@@ -216,6 +243,12 @@ async def verify(base):
 
 
 if __name__ == "__main__":
+    sys.stdout.reconfigure(encoding="utf-8")
+    sys.stderr.reconfigure(encoding="utf-8")
     sys.path.insert(0, str(ROOT / "plugin"))
-    with tempfile.TemporaryDirectory(prefix="GemLatch 离线 验收 ") as scratch:
-        asyncio.run(verify(Path(scratch)))
+    try:
+        with tempfile.TemporaryDirectory(prefix="GemLatch 离线 验收 ") as scratch:
+            asyncio.run(verify(Path(scratch)))
+    except PluginNotPrepared as error:
+        print(error, file=sys.stderr)
+        sys.exit(1)

@@ -1,4 +1,5 @@
 .venv/
+wheelhouse/
 .gemini-state/
 __pycache__/
 *.pyc

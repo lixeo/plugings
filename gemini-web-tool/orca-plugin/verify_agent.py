@@ -17,7 +17,7 @@ import httpx
 from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 
-from verify_offline import ROOT, call, connect, listener_closed
+from verify_offline import PluginNotPrepared, ROOT, call, connect, listener_closed, prepared_server
 
 
 TOOL = "gemlatch_agent_task"
@@ -47,8 +47,7 @@ async def verify(base):
     for folder, identity in ((bot_home, owner), (other_home, other)):
         (folder / "bot.json").write_text(json.dumps({"id": str(identity)}), encoding="utf-8")
 
-    manifest = json.loads((ROOT / "plugin" / "orca-plugin.json").read_text(encoding="utf-8"))
-    server, = manifest["contributes"]["mcpServers"]
+    server = prepared_server()
     command = [server["command"], *server["args"][:-1]]
     agent = [*command, "--gemlatch-agent"]
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -196,9 +195,14 @@ async def verify(base):
 
 
 if __name__ == "__main__":
+    sys.stdout.reconfigure(encoding="utf-8")
+    sys.stderr.reconfigure(encoding="utf-8")
     try:
         with tempfile.TemporaryDirectory(prefix="GemLatch Agent 离线 ") as scratch:
             asyncio.run(verify(Path(scratch)))
+    except PluginNotPrepared as error:
+        print(error, file=sys.stderr)
+        sys.exit(1)
     except BaseException as error:
         def describe(exc):
             frames = traceback.extract_tb(exc.__traceback__)

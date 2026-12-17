@@ -5,12 +5,17 @@ import email
 import hashlib
 import json
 import re
+import shutil
+import subprocess
+import sys
+import tempfile
 import zipfile
 from pathlib import Path
 
 
 PACKAGING = Path(__file__).resolve().parent
 WORKSPACE = PACKAGING.parent
+LOCKFILE = PACKAGING / "requirements-win-x64-py312.lock"
 MANIFEST = json.loads((PACKAGING / "plugin" / "orca-plugin.json").read_text(encoding="utf-8"))
 BUNDLE = "GemLatch-Orca-" + MANIFEST["version"]
 MODULES = ("gemlatch_binding.py", "gemlatch_cli.py", "gemlatch_funnel.py", "gemlatch_lease.py",
@@ -37,8 +42,8 @@ def wheel_detail(wheel):
     return str(info["Name"]), str(info["Version"]), str(license_name), license_paths
 
 
-def wheel_inventory(wheelhouse):
-    lock = (PACKAGING / "requirements-win-x64-py312.lock").read_text(encoding="utf-8")
+def wheel_inventory(wheelhouse, lock_path=None):
+    lock = (Path(lock_path) if lock_path is not None else LOCKFILE).read_text(encoding="utf-8")
     expected = {(name.casefold(), version): sha for name, version, sha in
                 re.findall(r"^([\w.-]+)==([^ ]+) --hash=sha256:([a-f0-9]{64})$", lock, re.M)}
     seen = set()
@@ -60,6 +65,56 @@ def wheel_inventory(wheelhouse):
     if seen != expected.keys():
         raise ValueError("Wheelhouse is missing locked dependencies")
     yield "THIRD-PARTY-NOTICES.md", ("\n".join(notices) + "\n").encode()
+
+
+def wheelhouse_ready(wheelhouse):
+    if not wheelhouse.is_dir():
+        return False
+    try:
+        for _ in wheel_inventory(wheelhouse):
+            pass
+    except (OSError, ValueError, KeyError, TypeError, zipfile.BadZipFile):
+        return False
+    return True
+
+
+def download_wheelhouse(wheelhouse):
+    """Download every wheel pinned in the lockfile into ``wheelhouse``."""
+    wheelhouse = Path(wheelhouse)
+    if wheelhouse.exists() and not wheelhouse.is_dir():
+        raise ValueError(f"wheelhouse 路径不是目录：{wheelhouse}")
+    wheelhouse.parent.mkdir(parents=True, exist_ok=True)
+    base = [sys.executable, "-m", "pip", "download", "--only-binary=:all:", "--require-hashes",
+            "-r", str(LOCKFILE)]
+    with tempfile.TemporaryDirectory(prefix=".wheelhouse-", dir=wheelhouse.parent) as scratch:
+        staging = Path(scratch)
+        download = [*base, "-d", str(staging)]
+        print(f"Downloading locked wheels: {' '.join(download)}", flush=True)
+        try:
+            subprocess.run(download, check=True)
+            for _ in wheel_inventory(staging):
+                pass
+        except (OSError, subprocess.SubprocessError, ValueError, zipfile.BadZipFile) as error:
+            raise RuntimeError(
+                f"无法从锁文件下载 wheelhouse：{error}\n"
+                f"请手动执行：{' '.join([*base, '-d', '<wheelhouse-dir>'])}"
+            ) from None
+        wheelhouse.mkdir(parents=True, exist_ok=True)
+        copied = set()
+        for wheel in sorted(staging.glob("*.whl")):
+            shutil.copy2(wheel, wheelhouse / wheel.name)
+            copied.add(wheel.name)
+        for stale in wheelhouse.glob("*.whl"):
+            if stale.name not in copied:
+                stale.unlink()
+    return wheelhouse
+
+
+def ensure_wheelhouse(wheelhouse):
+    wheelhouse = Path(wheelhouse)
+    if not wheelhouse_ready(wheelhouse):
+        return download_wheelhouse(wheelhouse)
+    return wheelhouse
 
 
 def adapted_module(filename):
@@ -85,28 +140,35 @@ def write_member(archive, relative, data):
 
 
 def main():
+    sys.stdout.reconfigure(encoding="utf-8")
+    sys.stderr.reconfigure(encoding="utf-8")
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--wheelhouse", type=Path, required=True)
+    parser.add_argument("--wheelhouse", type=Path,
+                        help="包含锁定依赖 wheel 的目录；省略时使用 orca-plugin/wheelhouse 并在缺失时自动下载")
     parser.add_argument("--out", type=Path, default=WORKSPACE / "dist")
     args = parser.parse_args()
-    args.out.mkdir(parents=True, exist_ok=True)
-    target = args.out / (BUNDLE + ".zip")
-    temporary = target.with_suffix(".tmp")
     try:
-        with zipfile.ZipFile(temporary, "w") as archive:
-            for relative in RELEASE_FILES:
-                write_member(archive, relative, (PACKAGING / relative).read_bytes())
-            for filename in MODULES:
-                write_member(archive, "plugin/" + filename, adapted_module(filename))
-            for relative, data in wheel_inventory(args.wheelhouse):
-                write_member(archive, relative, data)
-        temporary.replace(target)
-    finally:
-        temporary.unlink(missing_ok=True)
-    checksum = hashlib.sha256(target.read_bytes()).hexdigest()
-    target.with_suffix(".zip.sha256").write_text(f"{checksum}  {target.name}\n", encoding="ascii", newline="\n")
-    (args.out / (BUNDLE + "-README.zh-CN.md")).write_bytes((PACKAGING / "README.zh-CN.md").read_bytes())
-    print(f"{target}  {target.stat().st_size} bytes  {checksum}")
+        wheelhouse = ensure_wheelhouse(args.wheelhouse or PACKAGING / "wheelhouse")
+        args.out.mkdir(parents=True, exist_ok=True)
+        target = args.out / (BUNDLE + ".zip")
+        temporary = target.with_suffix(".tmp")
+        try:
+            with zipfile.ZipFile(temporary, "w") as archive:
+                for relative in RELEASE_FILES:
+                    write_member(archive, relative, (PACKAGING / relative).read_bytes())
+                for filename in MODULES:
+                    write_member(archive, "plugin/" + filename, adapted_module(filename))
+                for relative, data in wheel_inventory(wheelhouse):
+                    write_member(archive, relative, data)
+            temporary.replace(target)
+        finally:
+            temporary.unlink(missing_ok=True)
+        checksum = hashlib.sha256(target.read_bytes()).hexdigest()
+        target.with_suffix(".zip.sha256").write_text(f"{checksum}  {target.name}\n", encoding="ascii", newline="\n")
+        (args.out / (BUNDLE + "-README.zh-CN.md")).write_bytes((PACKAGING / "README.zh-CN.md").read_bytes())
+        print(f"{target}  {target.stat().st_size} bytes  {checksum}")
+    except (OSError, RuntimeError, ValueError, KeyError, TypeError, zipfile.BadZipFile) as error:
+        parser.exit(1, f"构建失败。{error}\n")
 
 
 if __name__ == "__main__":
