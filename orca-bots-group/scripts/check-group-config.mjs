@@ -55,12 +55,12 @@ const LEGACY_RULES = Object.freeze([
   [
     'legacy-reference',
     'legacy relative path to migrated context hub (use canonical GitHub URL)',
-    new RegExp('(?:\\.\\.\\/)+' + 'bots-context' + '-hub(?![A-Za-z0-9_-])', 'i'),
+    new RegExp('(?:\\.\\.[\\\\/])+' + 'bots-context' + '-hub(?![A-Za-z0-9_-])', 'i'),
   ],
   [
     'legacy-reference',
     'legacy migrated context hub subpath or old CLI path (use canonical URL or cli-shim.mjs)',
-    new RegExp('(?<!\\.\\.\\/)(?<!github\\.com\\/lixeo\\/)' + 'bots-context' + '-hub\\/(?:docs|skills|mcp)\\/', 'i'),
+    new RegExp('(?<!\\.\\.[\\\\/])(?<!github\\.com\\/lixeo\\/)' + 'bots-context' + '-hub[\\\\/](?:docs|skills|mcp)[\\\\/]', 'i'),
   ],
   [
     'legacy-reference',
@@ -70,7 +70,7 @@ const LEGACY_RULES = Object.freeze([
   [
     'legacy-wording',
     'legacy word-budget wording (cite bots-context-hub L1 canonical URL instead)',
-    new RegExp('400' + '\\s*字'),
+    new RegExp('(?<!\\d)400' + '\\s*字'),
   ],
   [
     'legacy-wording',

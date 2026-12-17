@@ -577,10 +577,15 @@ test('legacy-reference catches migrated relative paths, old subpaths, old CLI pa
   const legacyCases = [
     ['package', `See [Old](..${'/'}${hub}/docs/bots-group-l1-l2-playbook.md)`],
     ['package', `See [Stub](..${'/'}${hub}/README.md)`],
+    ['package', `Win stub: ..\\${hub}\\README.md`],
+    ['package', `Win nested: ..\\..\\${hub}\\docs\\bots-group-l1-l2-playbook.md`],
     ['package', `CLI path: ${hub}/${'mcp'}/${'cli.mjs'}`],
+    ['package', `Win CLI path: ${hub}\\${'mcp'}\\${'cli.mjs'}`],
     ['package', `Dir: ~/.orca/bots/${'group-' + 'orca'}/context/topic/a.md`],
     ['readme', `Broken ref: ${hub}/docs/bots-group-l1-l2-playbook.md`],
+    ['readme', `Win ref: ${hub}\\docs\\bots-group-l1-l2-playbook.md`],
     ['readme', `Broken skill: ${hub}/skills/bots-group-context-discipline/SKILL.md`],
+    ['readme', `Win skill: ${hub}\\skills\\bots-group-context-discipline\\SKILL.md`],
     ['readme', `Old dir: ~/.orca/bots/${'group-' + 'orca'}/context/a.md`],
   ];
 
@@ -597,9 +602,11 @@ test('legacy-reference catches migrated relative paths, old subpaths, old CLI pa
     }
     const res = checkGroupConfig({ root: rootDir, readme: readmePath });
     assert.equal(res.ok, false, `Expected failure for payload: ${payload}`);
-    assert.ok(
-      res.violations.some((v) => v.rule === 'legacy-reference'),
-      `Expected legacy-reference for "${payload}", got: ${JSON.stringify(res.violations)}`,
+    const legacyViolations = res.violations.filter((v) => v.rule === 'legacy-reference');
+    assert.equal(
+      legacyViolations.length,
+      1,
+      `Expected exactly 1 legacy-reference for "${payload}", got: ${JSON.stringify(res.violations)}`,
     );
   }
 
@@ -613,6 +620,7 @@ test('legacy-reference catches migrated relative paths, old subpaths, old CLI pa
       '# Matrix',
       '',
       `[Playbook](https://github.com/lixeo/${hub}/blob/main/docs/bots-group-l1-l2-playbook.md)`,
+      `[DirectDoc](https://github.com/lixeo/${hub}/docs/bots-group-l1-l2-playbook.md)`,
       `[Skill](https://github.com/lixeo/${hub}/blob/main/skills/bots-group-context-discipline/SKILL.md)`,
       'Fallback: `<shared-context-dir>/topic/a.md` and `~/.orca/context-hub/bin/cli-shim.mjs`.',
     ].join('\n'),
@@ -627,8 +635,10 @@ test('legacy-reference catches migrated relative paths, old subpaths, old CLI pa
   assert.equal(cleanRes.ok, true, JSON.stringify(cleanRes.violations));
 });
 
-test('legacy-wording catches deprecated budget phrases and skips self script/test files', (t) => {
+test('legacy-wording catches deprecated budget phrases, allows larger numbers, and skips self script/test files', (t) => {
   const wordingPayloads = [
+    '400' + ' 字',
+    '400' + '字',
     '预算 ' + '400' + ' 字以内',
     '限制' + '400' + '字',
     '使用' + '微' + '格式输出',
@@ -642,6 +652,18 @@ test('legacy-wording catches deprecated budget phrases and skips self script/tes
     assert.ok(
       res.violations.some((v) => v.rule === 'legacy-wording'),
       `Expected legacy-wording for "${payload}", got: ${JSON.stringify(res.violations)}`,
+    );
+  }
+
+  // Leading digit boundary prevents false positives on numbers ending with 400
+  for (const allowedPayload of ['1400 字', '5400字', '上限 1400 字', '全文约 5400字']) {
+    const { rootDir, readmePath } = createValidFixture(t);
+    fs.writeFileSync(path.join(rootDir, 'docs', 'matrix.md'), `# Matrix\n\n${allowedPayload}\n`, 'utf8');
+    const res = checkGroupConfig({ root: rootDir, readme: readmePath });
+    assert.equal(
+      res.ok,
+      true,
+      `Expected "${allowedPayload}" to pass without legacy-wording, got: ${JSON.stringify(res.violations)}`,
     );
   }
 

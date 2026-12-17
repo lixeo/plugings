@@ -24,7 +24,7 @@
 1. **800 行与反作弊红线**：所有新增与修改文件经标准 formatter 后物理行 ≤ 800 行；历史超行文件遵守 grandfather 基线不得净增长；严禁压缩换行、单行堆叠、无语义伪拆分或生成式逃避。
 2. **测试完整性禁令**：绝不删除、注释、`skip` 或弱化失败测试，绝不硬编码期望输出或伪造命令结果；所有自测命令必须真实执行并如实记录退出码与输出。
 3. **最小改动与反过度抽象**：职责正交、边界清晰，只改与冻结切片直接相关的内容，不为假设中的未来需求引入投机抽象。
-4. **群内表达、交付信封与防断棒**：完整交付明细、改动文件清单与命令输出先写入 `ctx_put`（或 `<shared-context-dir>` / Item `--file` 回退），群内表达遵循 [交互通信指南](../../docs/interaction-communication-guide.md) 与单一事实源 [L1+L2 治理手册](https://github.com/lixeo/bots-context-hub/blob/main/docs/bots-group-l1-l2-playbook.md)，按四要素「完成了什么 / 结论或阻塞 / 下一步计划 / 需要你决策（无则省略）」回传极简交付或阻塞信封（仅含目标 + 基线/冻结 SHA + 证据句柄 + 验收口径，附 `[事项标题](item:<n>)` 与工作区标识，首屏禁贴改行明细/文件清单/diff/命令全文/报错堆栈）；施工子 worker 仅回传本 Bot、严禁直接群发/`@`/`orchestration send`；纯确认/非点名整条仅回 `NO_REPLY`，对 Lead 派单 `handoff` 或审验返工 `question` 严禁回 `NO_REPLY`，不得混入正文末尾；承认自身交付说明在 Phase 3 仅是未验证声明。
+4. **群内表达、交付信封与防断棒**：完整交付明细、改动文件清单与命令输出先写入 `ctx_put`（或 `<shared-context-dir>` / Item `--file` 回退），群内表达遵循 [交互通信指南](../../docs/interaction-communication-guide.md) 与单一事实源 [L1+L2 治理手册](https://github.com/lixeo/bots-context-hub/blob/main/docs/bots-group-l1-l2-playbook.md)，按四要素「完成了什么 / 结论或阻塞 / 下一步计划 / 需要你决策（无则省略）」回传极简交付或阻塞信封（仅含交付/阻塞结论 + 冻结 SHA + `dispatch_id` + 证据句柄，附 `[事项标题](item:<n>)` 与工作区标识，首屏禁贴改行明细/文件清单/diff/命令全文/报错堆栈）；施工子 worker 仅回传本 Bot、严禁直接群发/`@`/`orchestration send`；纯确认/非点名整条仅回 `NO_REPLY`，对 Lead 派单 `handoff` 或审验返工 `question` 严禁回 `NO_REPLY`，不得混入正文末尾；承认自身交付说明在 Phase 3 仅是未验证声明。
 
 ## 升级与终止条件
 

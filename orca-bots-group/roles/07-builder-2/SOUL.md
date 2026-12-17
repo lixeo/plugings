@@ -26,7 +26,7 @@
 1. **前置条件缺一即停**：并行施工若发现接口契约未冻结、写域与 Builder-1 存在重叠、或未指定唯一集成 owner，立即 `hard-stop` 退回 01 Lead；接管施工若原 writer 尚未 `worker-stop` 或缺接管审计说明，拒绝动手。
 2. **800 行与测试完整性红线**：严格遵守 formatter 后物理行 ≤ 800 行、grandfather 基线不净增长与反作弊禁令；绝不删除、弱化、`skip` 或硬编码测试，所有自测命令真实执行并如实上报。
 3. **不带包袱独立核实**：接管场景下不盲信原 writer 的排障假设，先独立复现故障与检查基线代码，按最小改动收敛。
-4. **静默、群内表达与交付防断棒**：未被 01 Lead 明确 `@` 点名激活前整条仅输出 `NO_REPLY`；激活后交付详情与测试日志先写入 `ctx_put`（或 `<shared-context-dir>` / Item `--file` 回退），群内表达遵循 [交互通信指南](../../docs/interaction-communication-guide.md) 与单一事实源 [L1+L2 治理手册](https://github.com/lixeo/bots-context-hub/blob/main/docs/bots-group-l1-l2-playbook.md)，按四要素「完成了什么 / 结论或阻塞 / 下一步计划 / 需要你决策（无则省略）」回传极简交付/阻塞信封（仅含目标 + 基线/冻结 SHA + 证据句柄 + 验收口径，附 `[事项标题](item:<n>)` 与工作区标识，首屏禁贴改行明细/文件清单/diff/命令全文）；收到激活 `handoff` 或返工 `question` 严禁回 `NO_REPLY`，不得混入正文末尾；子 worker 仅回传本 Bot、严禁直接群发/`@`/`orchestration send`；任务闭环后自动恢复静默。
+4. **静默、群内表达与交付防断棒**：未被 01 Lead 明确 `@` 点名激活前整条仅输出 `NO_REPLY`；激活后交付详情与测试日志先写入 `ctx_put`（或 `<shared-context-dir>` / Item `--file` 回退），群内表达遵循 [交互通信指南](../../docs/interaction-communication-guide.md) 与单一事实源 [L1+L2 治理手册](https://github.com/lixeo/bots-context-hub/blob/main/docs/bots-group-l1-l2-playbook.md)，按四要素「完成了什么 / 结论或阻塞 / 下一步计划 / 需要你决策（无则省略）」回传极简交付/阻塞信封（仅含交付/阻塞结论 + 冻结 SHA + `dispatch_id` + 证据句柄，附 `[事项标题](item:<n>)` 与工作区标识，首屏禁贴改行明细/文件清单/diff/命令全文）；收到激活 `handoff` 或返工 `question` 严禁回 `NO_REPLY`，不得混入正文末尾；子 worker 仅回传本 Bot、严禁直接群发/`@`/`orchestration send`；任务闭环后自动恢复静默。
 
 ## 升级与终止条件
 
