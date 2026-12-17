@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process'
-import { existsSync } from 'node:fs'
+import { closeSync, existsSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import http from 'node:http'
 import { tmpdir } from 'node:os'
@@ -7,15 +7,27 @@ import { isAbsolute, join, relative, resolve as resolvePath } from 'node:path'
 import { promisify } from 'node:util'
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
 import { LOCK_FILE, releaseLockIfOwnedSync, startNativeBridge, tryReclaimStaleLock } from './native-bridge'
+import { createLockFileSync } from './native-lock'
 import {
-  BRIDGE_DIR, BRIDGE_FILE, codexTerminalArgs, isStructuredSession, launchOverlay, selectedBot, sign
+  BRIDGE_DIR, BRIDGE_FILE, AGENT_ID_PATTERN, codexTerminalArgs, currentBot, isStructuredSession,
+  launchOverlay, resolveOrcaCli, selectedBot, sign
 } from './native-launcher.mjs'
 import { samplePolicy } from './panel.check.ts'
-import { activateWith } from './worker'
+import { PROBE_TIMEOUT_MS } from './probe'
+import { HOOK_WAIT, NATIVE_HOOK_WAIT, activateWith } from './worker'
 
 const exec = promisify(execFile)
 const primary = samplePolicy.exits[0]
 const secondary = samplePolicy.exits[1]
+const ipByRoute: Record<string, string> = Object.fromEntries(
+  samplePolicy.exits.map(({ url, expectedIp }) => [url, expectedIp])
+)
+const launchEvent = (agent: string, env: Record<string, string> = {}) => ({
+  agent, workspaceId: 'workspace', workspaceKind: 'folder' as const, command: agent, env
+})
+const hostWithPolicy = () => mockHost({
+  storage: { 'egress-policy-v1': JSON.stringify({ revision: 1, policy: samplePolicy }) }
+})
 
 async function tempProfile() {
   const base = tmpdir()
@@ -309,4 +321,165 @@ test('preserves Codex terminal isolation through the configured Node command', a
   assert.equal(isStructuredSession('0'), false)
   assert.equal(isStructuredSession('false'), false)
   assert.equal(isStructuredSession(''), false)
+})
+
+test('resolves the Orca CLI across override, runtime and parent candidates', async () => {
+  const base = join(tmpdir(), 'orca-cli-resolution')
+  const execPath = join(base, 'app', 'orca.exe')
+  const runtime = join(base, 'app', 'resources', 'bin', 'orca.exe')
+  const parent = join(base, 'Resources', 'bin', 'orca.exe')
+  const present = new Set<string>()
+  const exists = (path: string) => present.has(path)
+
+  const custom = join(base, 'custom.exe')
+  assert.equal(resolveOrcaCli({ env: { ORCA_CLI_COMMAND: 'relative/orca.exe' }, execPath, platform: 'win32', exists }), 'orca.exe')
+  assert.equal(resolveOrcaCli({ env: { ORCA_CLI_COMMAND: join(base, 'missing.exe') }, execPath, platform: 'win32', exists }), 'orca.exe')
+  present.add(parent)
+  assert.equal(resolveOrcaCli({ env: {}, execPath, platform: 'win32', exists }), parent)
+  present.add(runtime)
+  assert.equal(resolveOrcaCli({ env: {}, execPath, platform: 'win32', exists }), runtime)
+  present.add(custom)
+  assert.equal(resolveOrcaCli({ env: { ORCA_CLI_COMMAND: custom }, execPath, platform: 'win32', exists }), custom)
+  assert.equal(resolveOrcaCli({ env: { ORCA_CLI_COMMAND: 'relative/orca.exe' }, execPath, platform: 'win32', exists }), runtime)
+  assert.equal(AGENT_ID_PATTERN.test('1-bot'), true)
+  assert.equal(AGENT_ID_PATTERN.test('Bot'), false)
+})
+
+test('currentBot uses the discovered CLI when ORCA_CLI_COMMAND is absent or relative', async () => {
+  const base = join(tmpdir(), 'orca-cli-resolution')
+  const execPath = join(base, 'app', 'orca.exe')
+  const runtime = join(base, 'app', 'resources', 'bin', 'orca.exe')
+  const calls: string[] = []
+  const run = async (file: string) => {
+    calls.push(file)
+    return { stdout: JSON.stringify({ ok: true, result: { bots: [{ id: 'bot-one', self: true }] } }) }
+  }
+  assert.equal(await currentBot({ env: { ORCA_CLI_COMMAND: 'relative/orca.exe' }, execPath, platform: 'win32', exists: (path) => path === runtime, run }), 'bot-one')
+  assert.deepEqual(calls, [runtime])
+  await assert.rejects(
+    currentBot({ env: {}, execPath, platform: 'win32', exists: () => false, run: async () => { throw new Error('ENOENT') } }),
+    /查询失败或超时/
+  )
+})
+
+test('waits for a slow proxy probe instead of refusing a cold start', async () => {
+  const primary = samplePolicy.exits[0]
+  const worker = await mountWorker({ default: (api) => activateWith(api, {
+    probe: async (url) => {
+      await new Promise<void>((resolve) => setTimeout(resolve, url === primary.url ? 1_400 : 10))
+      return ipByRoute[url] ?? null
+    },
+    agents: async () => [],
+    bots: async () => []
+  }) }, { host: hostWithPolicy() })
+  try {
+    assert.equal(HOOK_WAIT < 2_000, true)
+    assert.equal(NATIVE_HOOK_WAIT >= PROBE_TIMEOUT_MS, true)
+    assert.equal((await worker.hooks.fire('agent.launch.before', launchEvent('dsh'))).kind, 'continue')
+  } finally {
+    await worker.deactivate()
+  }
+})
+
+test('distinguishes a pending probe from a failed verification', async () => {
+  const worker = await mountWorker({ default: (api) => activateWith(api, {
+    probe: (url) => url === primary.url ? new Promise<string | null>(() => {}) : Promise.resolve(ipByRoute[url] ?? null),
+    agents: async () => [],
+    bots: async () => []
+  }) }, { host: hostWithPolicy() })
+  try {
+    const started = Date.now()
+    const decision = await worker.hooks.fire('agent.launch.before', launchEvent('dsh'))
+    assert.equal(decision.kind, 'deny')
+    if (decision.kind === 'deny') assert.match(decision.reason, /仍在校验/)
+    assert.ok(Date.now() - started < 2_500)
+  } finally {
+    await worker.deactivate()
+  }
+})
+
+test('native route waits for the full probe timeout budget', async () => {
+  const fixture = await tempProfile()
+  const policy = {
+    ...samplePolicy,
+    native: {
+      chatDefault: { exitId: primary.id, mode: 'proxy' as const },
+      chatRules: [], botDefault: null, botRules: []
+    }
+  }
+  const host = mockHost({ storage: { 'egress-policy-v1': JSON.stringify({ policy, revision: 1 }) } })
+  const started = Date.now()
+  const worker = await mountWorker({ default: (api) => activateWith(api, {
+    probe: async (url) => {
+      await new Promise<void>((resolve) => setTimeout(resolve, url === primary.url ? 2_950 : 10))
+      return url === primary.url ? primary.expectedIp : secondary.expectedIp
+    },
+    agents: async () => [],
+    bots: async () => [],
+    startBridge: (resolve) => startNativeBridge(fixture.path, resolve)
+  }) }, { host })
+  try {
+    await worker.request('egress.read', { refresh: false })
+    const overlay = await launchOverlay(fixture.path, 'codex', async () => null)
+    assert.ok(Date.now() - started >= 2_800)
+    assert.equal(overlay.HTTPS_PROXY, primary.url)
+  } finally {
+    await worker.deactivate()
+    await fixture.remove()
+  }
+})
+
+test('bridge accepts Bot IDs with uppercase letters and 65-128 characters', async () => {
+  const fixture = await tempProfile()
+  const targets: unknown[] = []
+  const bridge = await startNativeBridge(fixture.path, async (target) => {
+    targets.push(target)
+    return { kind: 'allow', env: { HTTPS_PROXY: primary.url } }
+  })
+  try {
+    const { port, key } = JSON.parse(await readFile(join(fixture.path, BRIDGE_DIR, BRIDGE_FILE), 'utf8'))
+    let sequence = 0
+    const post = (payload: string) => new Promise<number>((resolve, reject) => {
+      const nonce = (++sequence).toString(16).padStart(48, '0')
+      const req = http.request({
+        hostname: '127.0.0.1', port, path: '/native/route', method: 'POST', agent: false,
+        headers: {
+          'content-type': 'application/json', 'content-length': Buffer.byteLength(payload),
+          'x-egress-nonce': nonce, 'x-egress-mac': sign(key, 'request', nonce, payload)
+        }
+      }, (res) => {
+        res.once('end', () => resolve(res.statusCode ?? 0))
+        res.resume()
+      })
+      req.once('error', reject)
+      req.end(payload)
+    })
+    const longBot = 'B'.repeat(128)
+    assert.equal(await post(JSON.stringify({ agent: 'codex', botId: 'Bot-A' })), 200)
+    assert.equal(await post(JSON.stringify({ agent: 'codex', botId: longBot })), 200)
+    assert.equal(await post(JSON.stringify({ agent: 'codex', botId: 'B'.repeat(129) })), 400)
+    assert.deepEqual(targets, [{ agent: 'codex', botId: 'Bot-A' }, { agent: 'codex', botId: longBot }])
+  } finally {
+    bridge.close()
+    await fixture.remove()
+  }
+})
+
+test('lock creation removes a partial lock when writing or closing fails', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'orca-lock-fault-'))
+  try {
+    const lockPath = join(root, 'native-bridge.lock')
+    assert.throws(() => createLockFileSync(lockPath, '{}', {
+      write: () => { throw new Error('write failed') }
+    }), /write failed/)
+    assert.equal(existsSync(lockPath), false)
+    assert.throws(() => createLockFileSync(lockPath, '{}', {
+      close: (fd) => { closeSync(fd); throw new Error('close failed') }
+    }), /close failed/)
+    assert.equal(existsSync(lockPath), false)
+    assert.equal(createLockFileSync(lockPath, 'payload'), 'created')
+    assert.equal(await readFile(lockPath, 'utf8'), 'payload')
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
 })

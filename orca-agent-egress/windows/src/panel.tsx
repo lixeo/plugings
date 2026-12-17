@@ -6,6 +6,7 @@ import {
   AGENT_ID, BOT_ID, EMPTY_NATIVE_RULES, MAX_EXITS, MAX_RULES, type Agent, type Assignment,
   type Exit, type Health, type Policy, type SavedPolicy, type Snapshot
 } from './protocol'
+import { createSnapshotGate, type SnapshotHandle } from './snapshot-gate'
 
 const applied = atom<Snapshot | null>(null)
 const editing = atom<SavedPolicy | null>(null)
@@ -20,6 +21,11 @@ const setupAgent = atom<string | null>(null)
 const setupProgram = atom('')
 const setupNode = atom('node')
 const now = atom(Date.now())
+const snapshotGate = createSnapshotGate()
+
+function beginRead(refresh: boolean): SnapshotHandle<Snapshot> {
+  return snapshotGate.read(refresh, () => plugin.request('egress.read', { refresh }))
+}
 
 const emptyPolicy: Policy = {
   exits: [], defaultRule: { exitId: '', mode: 'proxy' }, rules: [], native: EMPTY_NATIVE_RULES
@@ -52,6 +58,16 @@ function loadEditor(result: Snapshot) {
   set(probes, [])
 }
 
+function applySnapshot(result: Snapshot, seq: number, loadEditorNow = false) {
+  if (!snapshotGate.accept(seq)) return false
+  const dirty = hasChanges()
+  if (!read(applied) && !result.policy) set(tab, 'exits')
+  set(applied, result)
+  set(now, Date.now())
+  if (loadEditorNow || !dirty) loadEditor(result)
+  return true
+}
+
 async function perform(label: string, action: () => Promise<void>) {
   if (read(pending)) return
   set(pending, label)
@@ -68,12 +84,9 @@ async function perform(label: string, action: () => Promise<void>) {
 
 function refresh(check = true) {
   return perform('读取出口状态…', async () => {
-    const result = await plugin.request('egress.read', { refresh: check })
-    const dirty = hasChanges()
-    if (!read(applied) && !result.policy) set(tab, 'exits')
-    set(applied, result)
-    set(now, Date.now())
-    if (!dirty) loadEditor(result)
+    const handle = beginRead(check)
+    const result = await handle.promise
+    applySnapshot(result, handle.seq)
   })
 }
 
@@ -84,12 +97,10 @@ export function setup(context?: { subscriptions?: { push: (item: { dispose: () =
   context?.subscriptions?.push({ dispose: () => { active = false; clearInterval(timer) } })
   void refresh(false).then(() => {
     if (!active) return
-    void plugin.request('egress.read', { refresh: true }).then((result) => {
+    const handle = beginRead(true)
+    void handle.promise.then((result) => {
       if (!active) return
-      const dirty = hasChanges()
-      set(applied, result)
-      set(now, Date.now())
-      if (!dirty) loadEditor(result)
+      applySnapshot(result, handle.seq)
     }).catch(() => {})
   })
 }
@@ -227,9 +238,68 @@ function replaceDefault(scope: Scope, rule: Assignment | null) {
   })
 }
 
-function quoteLauncherPath(path: string, windows: boolean): string {
-  if (windows) return '"' + path.replace(/[`"$]/g, '`$&') + '"'
-  return '"' + path.replace(/[\\"`$]/g, '\\$&') + '"'
+function quoteArgument(value: string, windows: boolean): string {
+  if (windows) return '"' + value.replace(/[`"$]/g, '`$&') + '"'
+  return '"' + value.replace(/[\\"`$]/g, '\\$&') + '"'
+}
+
+function quoteProgramArgument(value: string, windows: boolean): string {
+  return /^[A-Za-z0-9_./:\\-]+$/.test(value) ? value : quoteArgument(value, windows)
+}
+
+function parseAgentCommand(raw: string, windows: boolean): { program: string; args: string } | null {
+  const text = raw.trim()
+  if (!text) return null
+  const first = text[0]
+  if (first === '"' || first === "'") {
+    let value = ''
+    let index = 1
+    let closed = false
+    for (; index < text.length; index++) {
+      const char = text[index]
+      if (char === first) {
+        if (first === "'" && text[index + 1] === "'") { value += "'"; index++; continue }
+        closed = true
+        break
+      }
+      if (first === '"' && char === '\\' && text[index + 1] === '"') { value += '"'; index++; continue }
+      if (first === '"' && char === '`' && text[index + 1] !== undefined) { value += text[index + 1]; index++; continue }
+      value += char
+    }
+    if (!closed || !value.trim()) return null
+    return { program: value, args: text.slice(index + 1).trim() }
+  }
+  if (windows) {
+    const boundary = /\.(?:exe|com|cmd|bat)(?=$|\s)/i.exec(text)
+    if (boundary) {
+      const end = boundary.index + boundary[0].length
+      return { program: text.slice(0, end), args: text.slice(end).trim() }
+    }
+  }
+  const split = /^(\S+)(?:\s+([\s\S]*))?$/.exec(text)
+  if (!split) return null
+  return { program: split[1], args: (split[2] ?? '').trim() }
+}
+
+function stripOuterQuotes(value: string): string {
+  const text = value.trim()
+  if (text.length >= 2) {
+    const first = text[0]
+    if ((first === '"' || first === "'") && text[text.length - 1] === first) {
+      return text.slice(1, -1).trim()
+    }
+  }
+  return text
+}
+
+function nodeCommandPrefix(node: string, windows: boolean): string {
+  if (/^[A-Za-z0-9_.-]+$/.test(node)) return node
+  const quoted = quoteArgument(node, windows)
+  return windows ? '& ' + quoted : quoted
+}
+
+function isUsableNodePath(value: string): boolean {
+  return value.length > 0 && !value.startsWith('-') && !/[\x00-\x1f\x7f]/.test(value)
 }
 
 function NativeSetup({ live, disabled }: { live: Snapshot; disabled: boolean }) {
@@ -237,13 +307,14 @@ function NativeSetup({ live, disabled }: { live: Snapshot; disabled: boolean }) 
     {live.native.error || '启动器服务在当前 Orca 主机不可用。'}
   </Callout>
   const agent = (read(setupAgent) ?? live.agents[0]?.id ?? '').trim().toLowerCase()
-  const node = read(setupNode).trim()
+  const node = stripOuterQuotes(read(setupNode))
   const program = read(setupProgram).trim()
-  const canUseNode = /^[\p{L}\p{N}_.:/\\ -]+$/u.test(node) && !node.startsWith('-') &&
-    (!live.native.windows || !/\s/.test(node))
-  const nodeArgument = /\s/.test(node) ? '"' + node + '"' : node
-  const command = AGENT_ID.test(agent) && canUseNode && program
-    ? nodeArgument + ' ' + quoteLauncherPath(live.native.launcher, live.native.windows) + ' --agent ' + agent + ' -- ' + program
+  const canUseNode = isUsableNodePath(node)
+  const parsed = parseAgentCommand(program, live.native.windows)
+  const command = AGENT_ID.test(agent) && canUseNode && parsed
+    ? nodeCommandPrefix(node, live.native.windows) + ' ' + quoteArgument(live.native.launcher, live.native.windows) +
+      ' --agent ' + agent + ' -- ' + quoteProgramArgument(parsed.program, live.native.windows) +
+      (parsed.args ? ' ' + parsed.args : '')
     : ''
   return <Collapsible title="接入原生启动器" defaultOpen={!live.native.providersSeen.length}>
     <Stack gap="sm">
@@ -252,8 +323,8 @@ function NativeSetup({ live, disabled }: { live: Snapshot; disabled: boolean }) 
         onChange={(value) => set(setupAgent, value)} />
       <Input label="Node.js 程序" value={read(setupNode)} disabled={disabled}
         invalid={!!node && !canUseNode} onChange={(value) => set(setupNode, value)} />
-      {live.native.windows && !!node && !canUseNode && <Text size="sm" tone="warning">
-        Windows 下请使用 PATH 中的 node.exe，或填入不含空格的 Node.js 路径。
+      {!!node && !canUseNode && <Text size="sm" tone="warning">
+        请填写不含控制字符且不以 - 开头的 Node.js 程序路径。
       </Text>}
       <Input label="原 Agent 命令" value={read(setupProgram)} disabled={disabled}
         placeholder="可执行文件路径和已有参数" onChange={(value) => set(setupProgram, value)} />
@@ -368,9 +439,9 @@ export default function Panel() {
       <Row wrap>
         <Button icon="check" tone="accent" disabled={!!busy || !dirty}
           onPress={() => perform('保存代理规则…', async () => {
+            const seq = snapshotGate.begin()
             const result = await plugin.request('egress.save', edit)
-            set(applied, result)
-            loadEditor(result)
+            applySnapshot(result, seq, true)
             set(feedback, '规则已保存')
           })}>保存规则</Button>
         {dirty && <Button variant="ghost" disabled={!!busy} onPress={() => { loadEditor(live); set(error, ''); set(feedback, '') }}>撤销编辑</Button>}

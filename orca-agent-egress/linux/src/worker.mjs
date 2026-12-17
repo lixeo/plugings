@@ -1,11 +1,16 @@
 import { execFile } from 'node:child_process'
+import { existsSync } from 'node:fs'
 import { lstat, readlink, realpath, stat } from 'node:fs/promises'
+import { homedir } from 'node:os'
 import { dirname, isAbsolute, join, relative } from 'node:path'
 import { promisify } from 'node:util'
 import { EgressBroker } from './broker.mjs'
 import { isAgentId, parsePolicy } from './policy.mjs'
 
 const PYTHON = '/usr/bin/python3'
+const DEFAULT_RUNTIME_RELATIVE = '.local/libexec/orca-agent-egress/launch.py'
+export const RUNTIME_CHECK_TTL_MS = 5_000
+const DEFAULT_POLICY_TEXT = '{\n  "version": 1,\n  "global": "block",\n  "upstreams": {},\n  "agents": {}\n}'
 const runFile = promisify(execFile)
 const supportedHost = process.platform === 'linux' && process.arch === 'x64'
 const EGRESS_PROTOCOL = 1
@@ -15,22 +20,65 @@ const settingPath = (value) => typeof value === 'string' && isAbsolute(value) &&
   !value.startsWith('//') && !/[\u0000-\u001f\u007f]/.test(value)
 const quote = (argument) => "'" + argument.replaceAll("'", "'\\''") + "'"
 let stop
+let activationSeq = 0
 
-function readConfiguration(settings) {
+export function defaultRuntimePath(home = homedir()) {
+  return join(home, DEFAULT_RUNTIME_RELATIVE)
+}
+
+export function resolveRuntimePath(settings, { home = homedir(), exists = existsSync } = {}) {
+  const raw = typeof settings?.runtimePath === 'string' ? settings.runtimePath.trim() : ''
+  if (raw) {
+    if (!settingPath(raw)) return { runtimePath: null, source: null, error: 'Linux launcher path requires an absolute local path.' }
+    return { runtimePath: raw, source: 'explicit', error: null }
+  }
+  const candidate = defaultRuntimePath(home)
+  if (settingPath(candidate) && exists(candidate)) {
+    return { runtimePath: candidate, source: 'default', error: null }
+  }
+  return { runtimePath: null, source: null, error: null }
+}
+
+export function readConfiguration(settings, options = {}) {
   // An unreadable setting must never be interpreted as opting out.
-  const strict = settings.strict !== false
+  const strict = settings?.strict === true
   let policy
   try {
     policy = parsePolicy(settings.policy)
   } catch (error) {
     return { strict, policy: null, error: error.message }
   }
-  const runtimePath = settingPath(settings.runtimePath) ? settings.runtimePath : null
+  const runtime = resolveRuntimePath(settings, options)
+  if (runtime.error) return { strict, policy, runtimePath: null, runtimePathSource: null, error: runtime.error }
   if (settings.stateDirectory && !settingPath(settings.stateDirectory)) {
-    return { strict, policy, runtimePath, error: 'Agent home requires an absolute local path.' }
+    return { strict, policy, runtimePath: runtime.runtimePath, runtimePathSource: runtime.source, error: 'Agent home requires an absolute local path.' }
   }
-  return { strict, policy, runtimePath, stateDirectory: settings.stateDirectory || null, error: null }
+  return { strict, policy, runtimePath: runtime.runtimePath, runtimePathSource: runtime.source, stateDirectory: settings.stateDirectory || null, error: null }
 }
+
+export function createRuntimeCheckCache({ ttlMs = RUNTIME_CHECK_TTL_MS, now = Date.now } = {}) {
+  const entries = new Map()
+  return {
+    async check(identity, run) {
+      const cached = entries.get(identity)
+      const current = now()
+      if (cached && current - cached.at < ttlMs) return cached.launcher
+      const launcher = await run()
+      const stamp = now()
+      if (entries.size >= 64) {
+        for (const [key, entry] of entries) {
+          if (stamp - entry.at >= ttlMs) entries.delete(key)
+        }
+        if (entries.size >= 64) entries.clear()
+      }
+      entries.set(identity, { at: stamp, launcher })
+      return launcher
+    },
+    clear() { entries.clear() }
+  }
+}
+
+const runtimeCache = createRuntimeCheckCache()
 
 function withinWorkspace(workspace, path) {
   const part = relative(workspace, path)
@@ -76,14 +124,27 @@ async function checkRuntime(path, workspace, structured) {
   // Standalone legacy launchers need no sibling guard. The installed runtime checks its own dependencies.
   const guard = await resolveOutsideWorkspace(join(dirname(launcher), 'guard'), workspace, true)
   if (!guard) return null
-  const { stdout } = await runFile(PYTHON, ['-I', launcher, 'check'], {
-    cwd: '/', env: { PATH: '/usr/bin:/bin' }, timeout: 1300, maxBuffer: 4096,
-  })
-  const version = JSON.parse(stdout)
-  if (version.protocol !== 1 || (structured && version.structuredArgv !== true)) {
-    throw new Error('Unsupported runtime protocol.')
+  const realLauncher = await realpath(launcher)
+  const info = await stat(realLauncher)
+  let guardIdentity = 'missing'
+  try {
+    const realGuard = await realpath(guard)
+    const guardInfo = await stat(realGuard)
+    guardIdentity = `${realGuard}\0${guardInfo.mtimeMs}\0${guardInfo.size}`
+  } catch {
+    // A missing guard is rejected by the runtime's own check; it is never cached.
   }
-  return launcher
+  const identity = `${realLauncher}\0${info.mtimeMs}\0${info.size}\0${guardIdentity}\0${structured ? 'argv' : 'pty'}`
+  return runtimeCache.check(identity, async () => {
+    const { stdout } = await runFile(PYTHON, ['-I', realLauncher, 'check'], {
+      cwd: '/', env: { PATH: '/usr/bin:/bin' }, timeout: 1300, maxBuffer: 4096,
+    })
+    const version = JSON.parse(stdout)
+    if (version.protocol !== 1 || (structured && version.structuredArgv !== true)) {
+      throw new Error('Unsupported runtime protocol.')
+    }
+    return realLauncher
+  })
 }
 
 function validPrepare(event) {
@@ -104,7 +165,56 @@ async function structuredWorkspace(event) {
   return workspaceType.isDirectory() && cwdType.isDirectory() ? workspace : null
 }
 
+function buildConfigView(raw, error = null) {
+  const settings = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {}
+  const runtime = resolveRuntimePath(settings)
+  return {
+    strict: settings.strict === true,
+    runtimePath: typeof settings.runtimePath === 'string' ? settings.runtimePath : '',
+    stateDirectory: typeof settings.stateDirectory === 'string' ? settings.stateDirectory : '',
+    policy: typeof settings.policy === 'string' ? settings.policy : DEFAULT_POLICY_TEXT,
+    defaultRuntimePath: defaultRuntimePath(),
+    defaultRuntimeAvailable: existsSync(defaultRuntimePath()),
+    effectiveRuntimePath: runtime.runtimePath,
+    runtimePathSource: runtime.source,
+    runtimePathError: runtime.error,
+    error,
+  }
+}
+
+function validateConfig(input) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    return { ok: false, error: 'Configuration is invalid.' }
+  }
+  if (typeof input.strict !== 'boolean') return { ok: false, error: 'Strict mode must be a boolean.' }
+  if (typeof input.runtimePath !== 'string' || input.runtimePath.length > 4096) {
+    return { ok: false, error: 'Linux launcher path is invalid.' }
+  }
+  if (typeof input.stateDirectory !== 'string' || input.stateDirectory.length > 4096) {
+    return { ok: false, error: 'Agent home directory is invalid.' }
+  }
+  if (typeof input.policy !== 'string' || input.policy.length > 10000) {
+    return { ok: false, error: 'Proxy policy is invalid or too long.' }
+  }
+  const runtimePath = input.runtimePath.trim()
+  if (runtimePath && !settingPath(runtimePath)) {
+    return { ok: false, error: 'Linux launcher path requires an absolute local path.' }
+  }
+  const stateDirectory = input.stateDirectory.trim()
+  if (stateDirectory && !settingPath(stateDirectory)) {
+    return { ok: false, error: 'Agent home requires an absolute local path.' }
+  }
+  try {
+    parsePolicy(input.policy)
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : String(error) }
+  }
+  return { ok: true, values: { strict: input.strict, runtimePath, stateDirectory, policy: input.policy } }
+}
+
 export default function activate(orca) {
+  const activation = ++activationSeq
+  stop?.()
   let stopped = false
   let publishTimer
   let revision = 0
@@ -116,14 +226,22 @@ export default function activate(orca) {
   let read
   reload()
 
+  async function configView() {
+    try {
+      return buildConfigView(await orca.settings.get())
+    } catch {
+      return { ...buildConfigView({}), strict: true, error: 'Orca settings could not be read.' }
+    }
+  }
+
   function reload() {
     const generation = ++revision
     broker.pause()
     read = orca.settings.get().then(
-      readConfiguration,
+      (settings) => readConfiguration(settings),
       () => ({ strict: true, policy: null, error: 'Orca settings could not be read.' }),
     ).then((next) => {
-      if (generation !== revision || stopped) return
+      if (stopped || generation !== revision || activation !== activationSeq) return
       if (supportedHost && next.runtimePath !== config.runtimePath) {
         backend = next.runtimePath ? 'configured' : 'unconfigured'
       }
@@ -213,11 +331,7 @@ export default function activate(orca) {
       return deny(event.agent, 'Orca could not establish the local workspace.')
     }
     if (!workspace) return deny(event.agent, 'The plugin cannot isolate this execution host or directory.')
-    if (!supportedHost) {
-      return deny(event.agent, 'This launch has no supported local Linux execution context.')
-    }
     if (stale()) return retry()
-
     let launcher
     try {
       launcher = await checkRuntime(config.runtimePath, workspace, structured)
@@ -232,7 +346,6 @@ export default function activate(orca) {
       return deny(event.agent, 'Install the Linux launcher and guard outside the writable workspace.')
     }
     backend = 'verified-for-launch'
-
     let session
     try {
       session = await broker.prepare({
@@ -308,6 +421,25 @@ export default function activate(orca) {
   const subscriptions = [
     orca.settings.onDidChange(reload),
     orca.panels.handle('egress.status', status),
+    orca.panels.handle('egress.config', configView),
+    orca.panels.handle('egress.validate', async (input) => {
+      const valid = validateConfig(input)
+      return valid.ok ? { ok: true } : { ok: false, error: valid.error }
+    }),
+    orca.panels.handle('egress.save', async (input) => {
+      const valid = validateConfig(input)
+      if (!valid.ok) return { ok: false, error: valid.error }
+      try {
+        for (const [key, value] of Object.entries(valid.values)) {
+          await orca.settings.set(key, value)
+        }
+      } catch (error) {
+        return { ok: false, error: error instanceof Error ? error.message : String(error) }
+      }
+      reload()
+      await read
+      return { ok: true, config: await configView() }
+    }),
     orca.commands.register('agent-egress.status', status),
     orca.hooks.on('agent.launch.before', async (event, next) => {
       if (Object.hasOwn(event, 'egressProtocol')) return bindingHook(event)
@@ -328,6 +460,7 @@ export default function activate(orca) {
 }
 
 export function deactivate() {
+  activationSeq++
   stop?.()
   stop = undefined
 }

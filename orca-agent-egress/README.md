@@ -6,9 +6,8 @@
 
 | 子包 | 平台 / 宿主 | 标识（`pluginKey`） | 核心能力 | 文档入口 |
 | --- | --- | --- | --- | --- |
-| [`windows/`](windows/) | Windows（Orca ≥ 1.4.284） | `local.at-egress` | 在侧边栏按终端 Agent、原生 Chat 或 Bot 选择代理出口、检测连通性与公网 IP；注入进程代理环境或继承系统分流 | [Windows 插件说明](windows/README.md) |
-| [`linux/`](linux/) | Linux x86-64（Orca ≥ 1.4.288） | `local.agent-egress-control` | 通过 Bubblewrap + seccomp 将受管 Agent 及其子进程隔离到独立网络命名空间，支持全局代理、按 Agent 覆盖、阻断与健康探测恢复 | [Linux 插件说明](linux/README.md) · [宿主集成与验收](linux/HOST-INTEGRATION.md) |
-| [`host-patch/`](host-patch/) | Linux x86-64（Orca 1.4.288 源码） | 非插件（宿主补丁） | 为原生 Chat、Bot、结构化 worker、会话恢复与配对执行接入 Linux 命名空间出站绑定协议 1 | [宿主补丁说明](host-patch/README.md) · [SHA-256](host-patch/SHA256SUMS) |
+| [`windows/`](windows/) | Windows（Orca ≥ 1.4.284） | `local.at-egress`（0.4.4） | 在侧边栏按终端 Agent、原生 Chat 或 Bot 选择代理出口、检测连通性与公网 IP；注入进程代理环境或继承系统分流 | [Windows 插件说明](windows/README.md) |
+| [`linux/`](linux/) | Linux x86-64（Orca ≥ 1.4.288） | `local.agent-egress-control`（0.2.2） | 通过 Bubblewrap + seccomp 将受管 Agent 及其子进程隔离到独立网络命名空间，支持全局代理、按 Agent 覆盖、阻断与健康探测恢复 | [Linux 插件说明](linux/README.md) · [宿主集成与验收](linux/HOST-INTEGRATION.md) |
 
 ## Windows vs Linux 选型对照
 
@@ -30,8 +29,8 @@ orca plugin test orca-agent-egress/windows --json
 orca plugin check orca-agent-egress/windows --json
 orca plugin install orca-agent-egress/windows --json
 
-# Linux 命名空间隔离插件（需先构建运行时，详见 linux/README.md）
-make -C orca-agent-egress/linux runtime RUNTIME_DIR="$HOME/.local/libexec/orca-agent-egress"
+# Linux 命名空间隔离插件（默认安装到 ~/.local/libexec/orca-agent-egress，可在面板编辑并校验配置）
+make -C orca-agent-egress/linux install
 orca-ide plugin validate orca-agent-egress/linux --json
 orca-ide plugin test orca-agent-egress/linux --json
 orca-ide plugin check orca-agent-egress/linux --json
@@ -50,4 +49,4 @@ orca-agent-egress/
 └── host-patch/    # 原仓库根目录 orca-agent-egress-host/
 ```
 
-本目录由原仓库根目录平铺的 `orca-agent-egress/`、`orca-agent-egress-linux/` 与 `orca-agent-egress-host/` 归并整理而来。两个插件的 `pluginKey`（`local.at-egress` 与 `local.agent-egress-control`）、运行态目录与 `host-patch/` 补丁内容均未变更，已安装的插件、既有配置及宿主补丁完全兼容；仅本地安装与构建命令需改为指向上述子目录路径。
+本目录由原仓库根目录平铺的 `orca-agent-egress/`、`orca-agent-egress-linux/` 与 `orca-agent-egress-host/` 归并整理而来。两个插件的 `pluginKey`（`local.at-egress` 与 `local.agent-egress-control`）、`egress-policy-v1` 存储键、Linux 出站绑定协议 1 与 `host-patch/` 补丁内容均未变更，已安装的插件、既有配置及宿主补丁保持兼容。当前插件版本分别为 Windows `0.4.4` 与 Linux `0.2.2`。`linux/` 的默认运行时路径为 `~/.local/libexec/orca-agent-egress/launch.py`（安装后可自动发现），仍可在设置或面板中显式覆盖。`host-patch/` 补丁以原始 LF 文本保存（见 `.gitattributes` 的 `*.patch -text`），应用与核对 SHA-256 时请保持补丁字节不变。

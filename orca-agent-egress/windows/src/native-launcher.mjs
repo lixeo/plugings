@@ -1,8 +1,9 @@
 import { execFile, spawn } from 'node:child_process'
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
+import { existsSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import http from 'node:http'
-import { basename, isAbsolute, join } from 'node:path'
+import { basename, dirname, isAbsolute, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 
@@ -37,10 +38,30 @@ export function selectedBot(result) {
   return self[0].id
 }
 
-async function currentBot() {
-  const executable = process.env.ORCA_CLI_COMMAND
-  if (!executable || !isAbsolute(executable)) throw new Error('Orca CLI 路径不可用')
-  const { stdout } = await exec(executable, ['bot', 'list', '--environment=local', '--json'], {
+export const AGENT_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/
+
+export function resolveOrcaCli({
+  env = process.env,
+  execPath = process.execPath,
+  platform = process.platform,
+  exists = existsSync
+} = {}) {
+  const name = platform === 'win32' ? 'orca.exe' : 'orca'
+  const runtime = execPath ? dirname(execPath) : ''
+  const override = env.ORCA_CLI_COMMAND?.trim()
+  const candidates = [
+    override && isAbsolute(override) ? override : undefined,
+    runtime ? join(runtime, 'resources', 'bin', name) : undefined,
+    runtime ? join(runtime, '..', 'Resources', 'bin', name) : undefined
+  ]
+  return candidates.find((candidate) => candidate && exists(candidate)) ??
+    (platform === 'linux' ? 'orca-ide' : name)
+}
+
+export async function currentBot(options = {}) {
+  const { run = exec, ...resolverOptions } = options
+  const executable = resolveOrcaCli(resolverOptions)
+  const { stdout } = await run(executable, ['bot', 'list', '--environment=local', '--json'], {
     windowsHide: true, timeout: 6_000, maxBuffer: 2_000_000
   }).catch(() => { throw new Error('Orca Bot 身份查询失败或超时') })
   let parsed
@@ -113,7 +134,7 @@ async function routeRequest(profile, target) {
         }
       })
     })
-    const timer = setTimeout(() => request.destroy(new Error('代理出口规则查询超时')), 4_000)
+    const timer = setTimeout(() => request.destroy(new Error('代理出口规则查询超时')), 4_500)
     request.once('error', (error) => {
       const code = error && typeof error === 'object' ? error.code : undefined
       if (code === 'ECONNREFUSED' || code === 'ECONNRESET') {
@@ -176,7 +197,7 @@ export async function codexTerminalArgs(executable, args, env, help = readHelp) 
 
 async function main(args) {
   const [option, agent, separator, executable, ...forwarded] = args
-  if (option !== '--agent' || !/^[a-z][a-z0-9._-]{0,63}$/.test(agent ?? '') ||
+  if (option !== '--agent' || !AGENT_ID_PATTERN.test(agent ?? '') ||
       separator !== '--' || !executable) {
     throw new Error('usage: node launcher.mjs --agent <agent-id> -- <agent-program> [args]')
   }

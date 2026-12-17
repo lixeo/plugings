@@ -1,6 +1,6 @@
 # Agent Egress Control · Linux x86-64
 
-Orca 可以把新启动的本机 Linux Agent CLI 放进独立的网络命名空间。CLI 及其子进程只有 loopback，出站 HTTP 和 HTTPS 通过插件按 Agent 选定的上游代理转发。状态面板分别显示策略配置、隔离确认和代理可用性。
+Orca 可以把新启动的本机 Linux Agent CLI 放进独立的网络命名空间。CLI 及其子进程只有 loopback，出站 HTTP 和 HTTPS 通过插件按 Agent 选定的上游代理转发。状态面板分别显示策略配置、隔离确认和代理可用性。当前版本：0.2.2。
 
 标准 Orca 1.4.288 可以直接使用本插件管理新建的本机 Agent 终端。原生 Chat、Bot、结构化 worker、保存会话的恢复和配对执行需要支持出站绑定协议 1 的宿主。每个执行端都需要安装自己的插件与运行时。[覆盖矩阵与宿主接入点](HOST-INTEGRATION.md)
 
@@ -8,10 +8,10 @@ Orca 可以把新启动的本机 Linux Agent CLI 放进独立的网络命名空�
 
 需要 Orca 1.4.288+、Linux x86-64、Python 3.11+、Bubblewrap、C 编译器和支持 seccomp、用户命名空间、`close_range` 的内核。普通用户构建和运行，插件进程以当前 Orca 用户运行。
 
-下载并解压仓库 ZIP，或克隆仓库。从仓库根目录构建。将 `launch.py` 和 `guard` 一起安装在 Agent 可写工作区以外。每次启动前，插件会检查这两个文件的路径，经过可写工作区的符号链接也会被拒绝。下例使用 Orca 随 Linux 桌面安装的 CLI 名称 `orca-ide`。
+下载并解压仓库 ZIP，或克隆仓库。从仓库根目录构建。`make install` 会编译 `guard` 并将 `launch.py` 和 `guard` 一起安装到默认目录 `~/.local/libexec/orca-agent-egress`（可用 `INSTALL_DIR` 覆盖）。每次启动前，插件会检查这两个文件的路径，经过可写工作区的符号链接也会被拒绝。下例使用 Orca 随 Linux 桌面安装的 CLI 名称 `orca-ide`。
 
 ```sh
-make -C orca-agent-egress/linux runtime RUNTIME_DIR="$HOME/.local/libexec/orca-agent-egress"
+make -C orca-agent-egress/linux install
 /usr/bin/python3 -I "$HOME/.local/libexec/orca-agent-egress/launch.py" check
 orca-ide plugin validate orca-agent-egress/linux --json
 orca-ide plugin inspect orca-agent-egress/linux --json
@@ -23,7 +23,7 @@ orca-ide plugin inspect orca-agent-egress/linux --json
 orca-ide plugin install "$PWD/orca-agent-egress/linux" --json
 ```
 
-确认标识为 `local.agent-egress-control`，按 Orca 提示批准本次安装。打开 **Settings → Plugins → Agent Egress Control**。先填 **Linux launcher path**，使用上一步生成的 `launch.py` 绝对路径。**Isolated agent home directory** 可选，默认 `~/.local/state/orca-agent-egress`。然后填写 **Proxy policy**。下面的端口和探测域是示例，改为自己的上游和探测地址。
+确认标识为 `local.agent-egress-control`，按 Orca 提示批准本次安装。打开右侧 **Agent Egress** 面板的 **Configuration** 卡片，或进入 **Settings → Plugins → Agent Egress Control**。**Linux launcher path** 可留空：若默认位置 `~/.local/libexec/orca-agent-egress/launch.py` 已由 `make install` 安装则自动发现；需要时仍可填写绝对路径显式覆盖。**Isolated agent home directory** 可选，默认 `~/.local/state/orca-agent-egress`。面板提供结构化表单与 **Validate configuration** / **Save configuration** 按钮，并保留 **Advanced JSON policy** 折叠区用于高级 JSON 编辑。下面的端口和探测域是示例，改为自己的上游和探测地址。
 
 ```json
 {
@@ -48,7 +48,7 @@ orca-ide plugin install "$PWD/orca-agent-egress/linux" --json
 }
 ```
 
-- 单 Agent 规则优先。示例里的 Antigravity 使用 `private`，DSH 处于离线模式。Codex 和后来接入的 ID 继承 `shared`。删除覆盖即可恢复继承。用 `orca-ide agent installed --json` 查看当前宿主识别的 Agent ID。
+- 单 Agent 规则优先。示例里的 Antigravity 使用 `private`，DSH 处于离线模式。Codex 和后来接入的 ID 继承 `shared`。删除覆盖即可恢复继承。用 `orca-ide agent installed --json` 查看当前宿主识别的 Agent ID。Agent ID 校验规则与 `runtime/launch.py` 一致：以小写字母或数字开头，后续只含小写字母、数字、`.`、`_`、`-`，最长 64 字符。
 - 全局规则和覆盖可填写已声明的上游 ID 或 `block`。缺失的引用及无效策略会阻断当前受管会话的出站，并拒绝新的受管启动。一条共享规则引用一个上游 ID。
 - 上游使用无需认证的 HTTP 代理，`host` 填 IPv4 或 IPv6 地址，`port` 填 TCP 端口。初次转发及故障恢复都通过该上游做 CONNECT，再向探测地址执行 GET，要求返回 HTTP 204。HTTPS 探测验证证书和主机名。探测 URL 只填写公开给该代理的路径。需要上游认证的代理请通过本机已配置的代理服务接入。
 
@@ -80,11 +80,11 @@ orca-ide plugin install "$PWD/orca-agent-egress/linux" --json
 
 ## 在本机测试
 
-`make test` 编译运行时，检查启动器的安装位置，再用真实 Bubblewrap 进程运行测试 CLI。临时 IPv4、IPv6 目标和两个代理分别记录到达的请求。所有测试端点只监听 loopback。需要 Node 20+、curl、OpenSSL 和 util-linux 的 `script`。Orca 自带的 `plugin test` 可独立运行插件单元测试。
+`make test` 编译运行时，检查启动器的安装位置，再用真实 Bubblewrap 进程运行测试 CLI。临时 IPv4、IPv6 目标和两个代理分别记录到达的请求。所有测试端点只监听 loopback。需要 Node 20+、curl、OpenSSL 和 util-linux 的 `script`。Orca 自带的 `plugin test` 可独立运行插件单元测试。运行时按 realpath、mtime 与 size 缓存 `launch.py check` 结果，短 TTL 为 5 秒，失败结果不缓存。
 
 ```sh
 test_runtime=$(mktemp -d /tmp/orca-egress-runtime.XXXXXXXX)
-make -C orca-agent-egress/linux test RUNTIME_DIR="$test_runtime"
+make -C orca-agent-egress/linux install INSTALL_DIR="$test_runtime"
 orca-ide plugin validate orca-agent-egress/linux --json
 orca-ide plugin test orca-agent-egress/linux --json
 orca-ide plugin check orca-agent-egress/linux --json
