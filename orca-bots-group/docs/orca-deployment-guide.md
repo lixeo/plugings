@@ -42,6 +42,8 @@ done
 
 若任一副本哈希与源模板不一致或版本号不是 `2.0.0`，先查明漂移原因，经所有者确认后重新同步源模板。
 
+> **相对链接层级说明**：仓库内 `roles/*/SOUL.md` 与 `skills/orca-bots-group-protocol/SKILL.md` 中的相对 Markdown 链接均为仓库内参考路径（供仓库内阅读跳转与门禁脚本校验）；复制到本机 `~/.orca/bots/<bot-name>/` 后目录层级发生变化属预期行为，无需为此修改受管副本内容。
+
 ### 第 4 层：目标仓库根 `AGENTS.md` 与 Worker Spec 头
 
 1. **目标仓库根 `AGENTS.md`**：

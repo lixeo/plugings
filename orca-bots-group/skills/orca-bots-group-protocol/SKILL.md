@@ -30,9 +30,9 @@ version: 2.0.0
 - **R1 双签与 SSOT**：`ctx_ssot_patch` 是 scope 级单记录，无区块 ACL，不记录 `author_bot`；乐观锁仅检测版本冲突，**不能阻止覆盖也不保证双签**。双签由 **Lead 独占 SSOT 写入** + **Researcher 以 `ctx_put` 写版本化不可覆盖证据文档** + **Lead 仅用 `add_*` 引用句柄与哈希**落实。严禁声称乐观锁保证双签。
 - **R2 门禁与作者回避**：Repo Steward 是门禁需求方、验收方与整仓审计方；门禁脚本实现走 Builder 维护切片并经独立 Reviewer 交叉复核；**作者严格回避自审、自批、自合入**。
 - **R3 派工、只读诚实边界与外部写**：
-  - Orca 无角色级 ACL，`bot work list` 仅限自查；严格遵守角色 `worker-start` 协议（Lead 禁启业务施工或功能验证 worker；Builder 启独占 worktree 施工 worker；Reviewer 启只读检查 worker；Verifier / Adversarial 启隔离验证 worker；Steward 启审计 worker；Researcher 启只读调研 worker）。
+  - Orca 无角色级 ACL（`bot work list` 仅限自查），**平台层也不提供原生单 worktree 写锁**；严格遵守角色 `worker-start` 协议（Lead 禁启业务施工或功能验证 worker；Builder 启独占 worktree 施工 worker；Reviewer 启只读检查 worker；Verifier / Adversarial 启隔离验证 worker；Steward 启审计 worker；Researcher 启只读调研 worker）。
   - 所有 worker 必须带 `--item <Lead Item>`、嵌入 [worker-spec-header.md](../../protocols/worker-spec-header.md) 并回传 `dispatch_id` / `run_id`；启动者负停止权，失联时 Lead 凭 id 执行 `worker-stop`。
-  - “子 worker 严格只读”仅指 Context Hub / MCP 只读；Builder worker 写其隔离 worktree；审验/调研/审计 worker 禁改源码，靠隔离 checkout + `git status`/diff 核验；不谎称 Orca 有只读 worker 模式。
+  - “子 worker 严格只读”仅指 Context Hub / MCP 只读；Builder worker 写其隔离 worktree（单 writer 独占由 `new-child` 隔离 worktree + 写域白名单 + 接管前 `worker-stop` 的团队协议落实，**严禁宣称平台自动互斥拦截**）；审验/调研/审计 worker 禁改源码，靠隔离 checkout + `git status`/diff 核验；不谎称 Orca 有只读 worker 模式。
   - 外部写（push / merge / PR 评论 / 外部发布）默认全员只读，每次必须有所有者显式授权且可追溯到 Lead Item。
   - 常规所有者 Item / `needs-you` 仅 Lead 维护；独立角色保留有证据 `dissent item` 例外。
   - 裁决枚举：Reviewer 三态 `approve | changes_requested | blocked`；Verifier 四态 `PASS | FAIL | BLOCKED | NOT_TESTED`。

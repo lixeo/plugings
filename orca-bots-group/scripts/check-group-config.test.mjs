@@ -213,6 +213,8 @@ test('desensitization catches every category of path, internal ID, and secret le
   const cases = [
     ['leak-abs-posix-home', 'path=/' + 'home/alice/project'],
     ['leak-abs-posix-home', 'path=/' + 'Users/bob/work'],
+    ['leak-abs-posix-home', 'home=/' + 'home/alice'],
+    ['leak-abs-posix-home', 'dir=/' + 'Users/bob'],
     ['leak-abs-win-users', 'dir=C:\\' + 'Users\\alice\\repo'],
     ['leak-abs-win-users', 'dir=D:/' + 'Users/bob/repo'],
     ['leak-abs-wsl-mount', 'wsl=/' + 'mnt/c/work/repo'],
@@ -223,6 +225,10 @@ test('desensitization catches every category of path, internal ID, and secret le
     ['leak-bot-group-member', 'member=' + 'bot-group-member-9999'],
     ['leak-orca-session-env', 'env ' + 'ORCA_SESSION_ID=1'],
     ['leak-github-token', 'tok=' + 'ghp_' + 'AbCdEf1234567890'],
+    ['leak-github-token', 'tok=' + 'gho_' + 'AbCdEf1234567890'],
+    ['leak-github-token', 'tok=' + 'ghu_' + 'AbCdEf1234567890'],
+    ['leak-github-token', 'tok=' + 'ghs_' + 'AbCdEf1234567890'],
+    ['leak-github-token', 'tok=' + 'ghr_' + 'AbCdEf1234567890'],
     ['leak-github-token', 'tok=' + 'github_pat_' + '11ABCDEF_12345678'],
     ['leak-openai-key', 'key=' + 'sk-' + 'proj1234567890abcd'],
     ['leak-aws-key', 'aws=' + 'AKIA' + 'IOSFODNN7EXAMPLE'],
@@ -323,4 +329,156 @@ test('README leak scan runs by default and is skipped when --no-readme is set', 
 
   res = checkGroupConfig({ root: rootDir, readme: readmePath, noReadme: true });
   assert.equal(res.ok, true);
+});
+
+test('Markdown links escaping repo root or using absolute paths fail with link-outside-repo', (t) => {
+  const outerDir = fs.mkdtempSync(path.join(os.tmpdir(), 'orca-bots-group-outer-'));
+  t.after(() => fs.rmSync(outerDir, { recursive: true, force: true }));
+
+  // Real file outside repoRoot to ensure existence cannot bypass boundary check
+  fs.writeFileSync(path.join(outerDir, 'outside-real.md'), '# Outside\n', 'utf8');
+
+  const repoDir = path.join(outerDir, 'repo');
+  const rootDir = path.join(repoDir, 'orca-bots-group');
+  fs.mkdirSync(path.join(rootDir, 'docs'), { recursive: true });
+  fs.writeFileSync(path.join(rootDir, 'README.md'), '# Group\n', 'utf8');
+  for (const role of EXPECTED_ROLES) {
+    const roleDir = path.join(rootDir, 'roles', role);
+    fs.mkdirSync(roleDir, { recursive: true });
+    fs.writeFileSync(path.join(roleDir, 'SOUL.md'), makeValidSoul(role), 'utf8');
+  }
+  const readmePath = path.join(repoDir, 'README.md');
+  fs.writeFileSync(readmePath, '# Repo\n\nSee [Group](orca-bots-group/README.md).\n', 'utf8');
+
+  // Package markdown: relative traversal to real outer file, /etc/hosts traversal, leading / and \
+  fs.writeFileSync(
+    path.join(rootDir, 'docs', 'matrix.md'),
+    [
+      '# Matrix',
+      '',
+      '[EscapeReal](../../../outside-real.md)',
+      '[EscapeHosts](../../../../../etc/hosts)',
+      '[AbsPosix](/etc/hosts)',
+      '[AbsWin](\\etc\\hosts)',
+    ].join('\n'),
+    'utf8',
+  );
+
+  let res = checkGroupConfig({ root: rootDir, readme: readmePath });
+  assert.equal(res.ok, false);
+  const pkgOutside = res.violations.filter((v) => v.rule === 'link-outside-repo');
+  assert.equal(pkgOutside.length, 4, JSON.stringify(res.violations));
+
+  // Root README also rejects outside-repo traversal and leading absolute path links
+  fs.writeFileSync(path.join(rootDir, 'docs', 'matrix.md'), '# Matrix\n', 'utf8');
+  fs.writeFileSync(
+    readmePath,
+    [
+      '# Repo',
+      '',
+      'See [Group](orca-bots-group/README.md).',
+      '[ReadmeEscape](../outside-real.md)',
+      '[ReadmeAbs](/etc/hosts)',
+    ].join('\n'),
+    'utf8',
+  );
+
+  res = checkGroupConfig({ root: rootDir, readme: readmePath });
+  assert.equal(res.ok, false);
+  const readmeOutside = res.violations.filter((v) => v.rule === 'link-outside-repo');
+  assert.equal(readmeOutside.length, 2, JSON.stringify(res.violations));
+});
+
+test('CommonMark fence parsing prevents line-start triple-backtick inline code from hiding content', (t) => {
+  const { rootDir, readmePath } = createValidFixture(t);
+
+  // Line-start ```inline``` must NOT start a fenced block and must NOT hide broken links
+  fs.writeFileSync(
+    path.join(rootDir, 'docs', 'matrix.md'),
+    [
+      '# Matrix',
+      '',
+      '```inline-code``` and [BrokenSameLine](missing-same.md)',
+      '[BrokenAfter](missing-after.md)',
+      '~~~`info-with-backticks`',
+      '[IgnoredInTildeFence](missing-in-tilde.md)',
+      '~~~',
+      '[BrokenAfterTilde](missing-after-tilde.md)',
+    ].join('\n'),
+    'utf8',
+  );
+
+  let res = checkGroupConfig({ root: rootDir, readme: readmePath });
+  assert.equal(res.ok, false);
+  const broken = res.violations.filter((v) => v.rule === 'broken-link');
+  assert.equal(broken.length, 3, JSON.stringify(res.violations));
+
+  // Line-start ```inline``` in SOUL.md must NOT hide subsequent required section headings
+  fs.writeFileSync(path.join(rootDir, 'docs', 'matrix.md'), '# Matrix\n', 'utf8');
+  const soulWithInlineTicks = [
+    '# 01-lead',
+    '',
+    '负责该角色的独立职责与协作联动边界。',
+    '',
+    ...REQUIRED_SOUL_HEADINGS.slice(0, -1).flatMap((heading) => [heading, '', '- 示例条款。', '']),
+    '```inline-snippet```',
+    REQUIRED_SOUL_HEADINGS[REQUIRED_SOUL_HEADINGS.length - 1],
+    '',
+    '- 禁止越权。',
+    '',
+  ].join('\n');
+  fs.writeFileSync(path.join(rootDir, 'roles', '01-lead', 'SOUL.md'), soulWithInlineTicks, 'utf8');
+
+  res = checkGroupConfig({ root: rootDir, readme: readmePath });
+  assert.equal(res.ok, true, JSON.stringify(res.violations));
+});
+
+test('deny-file still scans self-excluded script and test files while builtin LEAK_RULES stay skipped', (t) => {
+  const { baseDir, rootDir, readmePath } = createValidFixture(t);
+  const denyFile = path.join(baseDir, 'deny.txt');
+  fs.writeFileSync(denyFile, 'PrivateBotCodename\n', 'utf8');
+
+  fs.writeFileSync(
+    path.join(rootDir, 'scripts', 'check-group-config.mjs'),
+    '// /' + 'home/alice/synthetic PrivateBotCodename\n',
+    'utf8',
+  );
+  fs.writeFileSync(
+    path.join(rootDir, 'scripts', 'check-group-config.test.mjs'),
+    '// ghp_1234567890abcdef PrivateBotCodename\n',
+    'utf8',
+  );
+
+  // Without deny-file, built-in rules remain skipped on self script/test files
+  let res = checkGroupConfig({ root: rootDir, readme: readmePath });
+  assert.equal(res.ok, true, JSON.stringify(res.violations));
+
+  // With deny-file, both self script and test files are scanned and flagged only for leak-deny-term
+  res = checkGroupConfig({ root: rootDir, readme: readmePath, denyFile });
+  assert.equal(res.ok, false);
+  assert.equal(res.violations.length, 2, JSON.stringify(res.violations));
+  assert.ok(res.violations.every((v) => v.rule === 'leak-deny-term'));
+});
+
+test('leak-abs-posix-home blocks trailing-slash-free paths without false positives on placeholders', (t) => {
+  const { rootDir, readmePath } = createValidFixture(t);
+
+  // Safe placeholders and tilde paths pass
+  fs.writeFileSync(
+    path.join(rootDir, 'docs', 'matrix.md'),
+    '# Matrix\n\nUse ~/.orca/bots/<bot-name>/ or /home/<user> or /Users/<user>.\n',
+    'utf8',
+  );
+  let res = checkGroupConfig({ root: rootDir, readme: readmePath });
+  assert.equal(res.ok, true, JSON.stringify(res.violations));
+
+  // Trailing-slash-free /home/alice and /Users/bob fail
+  fs.writeFileSync(
+    path.join(rootDir, 'docs', 'matrix.md'),
+    '# Matrix\n\nLeaked `/' + 'home/alice` and (/' + 'Users/bob)\n',
+    'utf8',
+  );
+  res = checkGroupConfig({ root: rootDir, readme: readmePath });
+  assert.equal(res.ok, false);
+  assert.ok(res.violations.some((v) => v.rule === 'leak-abs-posix-home'));
 });

@@ -65,7 +65,7 @@
 
 ### R3：Orca 编排、`worker-start`、只读诚实边界与外部写权限
 
-1. **平台无角色级 ACL**：Orca 当前不提供角色级 ACL，`bot work list` 仅限 Bot 自查，以下派工边界属于**强制执行的团队协议**。
+1. **平台无角色级 ACL 与原生单 worktree 写锁**：Orca 当前不提供角色级 ACL（`bot work list` 仅限 Bot 自查），**平台层也不提供原生单 worktree 写锁**；以下派工边界属于**强制执行的团队协议**，单 writer 独占由 `new-child` 隔离 worktree + 写域白名单 + 接管前 `worker-stop` 的团队协议落实，**严禁宣称平台自动互斥拦截**。
 2. **`worker-start` 角色权限划分**：
    - **Lead**：仅限启动只读调研或非业务辅助 worker；**严禁启动业务施工或功能验证 worker**。
    - **Builder-1 / Builder-2**：启动独占 worktree 的施工 worker。
@@ -76,7 +76,7 @@
 3. **可追溯与停止权**：所有 `worker-start` 必须携带 `--item <Lead Item>`，并在 Slice Packet 回传 `dispatch_id` / `run_id`。停止权默认归启动该 worker 的父 Bot；当启动者失联或需紧急停写时，Lead 凭登记的 `dispatch_id` / `run_id` 执行 `worker-stop`。
 4. **“子 worker 严格只读”的真实口径**：
    - 该说法**仅指子 worker 对 Context Hub / MCP 只读**（无私有 MCP 时通过只读 CLI 或共享只读文件消费，由父 Bot 负责写回）。
-   - Builder worker 会写入其独占的隔离 worktree。
+   - Builder worker 会写入其独占的隔离 worktree；Orca 平台层不提供原生单 worktree 写锁，单 writer 独占由 `new-child` 隔离 worktree + 写域白名单 + 接管前 `worker-stop` 的团队协议落实，**严禁宣称平台自动互斥拦截**。
    - Reviewer / Verifier / Adversarial Verifier / Researcher / Steward 的 worker 禁止修改产品源码，该约束依靠**隔离 checkout + 执行前后 `git status` / `git diff` 核验**来落实。**严禁谎称 Orca 提供平台级“只读 worker 模式”**。
 5. **外部写权限默认全员只读**：`git push`、合入 `main`、PR 评论/创建、发版或外部系统写入默认全员禁止。每次外部写操作都必须获得**所有者显式授权**，且授权记录可追溯到具体 Lead Item。
 6. **所有者通道与独立异议例外**：面向所有者的常规 Item 与 `needs-you` 仅由 Lead 维护，防止多头打扰。但 Reviewer、Verifier、Adversarial Verifier、Repo Steward、Researcher 等独立角色在发现 Lead 压制阻断或硬红线被绕过时，保留提交**有证据 `dissent item`** 的例外通道。

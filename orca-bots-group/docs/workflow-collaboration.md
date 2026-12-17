@@ -30,7 +30,7 @@
 
 ### Phase 2：切片实现与契约联动
 
-1. **独占隔离 worktree 施工**：Builder-1 在从基准分支创建的独占 worktree 内按冻结 `plan_version` 施工与自测，产出冻结 commit SHA，追加 `builder_delivery` 区块（含 `dispatch_id`/`run_id`、`base_sha`、`head_sha`、`git diff --name-only`、测试实测命令与结果、文件物理行数统计）。
+1. **独占隔离 worktree 施工**：Builder-1 在从基准分支创建的独占 worktree 内按冻结 `plan_version` 施工与自测，产出冻结 commit SHA，追加 `builder_delivery` 区块（含 `dispatch_id`/`run_id`、`base_sha`、`head_sha`、`git diff --name-only`、测试实测命令与结果、文件物理行数统计）。**诚实声明**：Orca 平台层不提供原生单 worktree 写锁，单 writer 独占由 `new-child` 隔离 worktree + 写域白名单 + 接管前 `worker-stop` 的团队协议落实，**严禁宣称平台自动互斥拦截**。
 2. **阻塞分级（`stop-and-ask` vs `hard-stop`）**：
    - `stop-and-ask`：遇到轻微歧义、边界取舍或未明确细节，先停下向 Lead 询问并保持当前改动可复现，不凭猜测扩大写域。
    - `hard-stop`：遇到写域越界、硬红线冲突（800 行无法合规、要求削弱测试、缺少外部写授权、契约自相矛盾或安全泄露风险），立即停止施工并向 Lead 上报阻塞。
@@ -116,7 +116,7 @@
 - **冲突场景**：并行施工中 Builder-1 与 Builder-2 发生写域冲突、契约漂移，或主施工连续多轮卡死导致集成停滞。
 - **触发条件**：并行切片触碰重叠路径、共享接口未冻结即开工，或同一 writer 连续 2 轮返工无净进展。
 - **裁决人**：Lead（统筹停写、契约重冻结与接管）；无法收敛时升级所有者。
-- **硬规则**：仅在接口契约已冻结、双方写域零重叠并指定唯一集成 owner 后允许并行；一旦越界立即 `hard-stop`；连续 2 轮无净进展时，必须先由 Lead 凭 `dispatch_id` / `run_id` 执行 `worker-stop` 停止原 writer，记录接管审计说明后再交 07 Builder-2 接管，接管后的新 SHA 必须全量复审与复验。
+- **硬规则**：仅在接口契约已冻结、双方写域零重叠并指定唯一集成 owner 后允许并行；一旦越界立即 `hard-stop`；连续 2 轮无净进展时，必须先由 Lead 凭 `dispatch_id` / `run_id` 执行 `worker-stop` 停止原 writer，记录接管审计说明后再交 07 Builder-2 接管，接管后的新 SHA 必须全量复审与复验。**诚实声明**：Orca 平台层不提供原生单 worktree 写锁，单 writer 独占由 `new-child` 隔离 worktree + 写域白名单 + 接管前 `worker-stop` 的团队协议落实，**严禁宣称平台自动互斥拦截**。
 - **升级路径**：并行契约重冻结失败或接管后仍无进展时，Lead 暂停并行施工并附接管审计记录呈报所有者决定拆解或缩减范围。
 
 ### 6. 群内回合链与刷屏

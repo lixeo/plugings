@@ -12,7 +12,7 @@
 - plan_version: <plan_version>
 - lead_item: <item:id>
 - slice_id: <slice-id>
-- role: <builder-1 | builder-2 | reviewer | verifier | adversarial-verifier | researcher | repo-steward>
+- role: <01-lead | 02-researcher | 03-builder-1 | 04-reviewer | 05-verifier | 06-repo-steward | 07-builder-2 | 08-adversarial-verifier>
 - parent_bot: <parent-role-name>
 - base_sha: <40-char-commit-sha>
 - worktree_mode: <isolated-write-worktree | isolated-readonly-checkout>
@@ -22,7 +22,7 @@
 ### Mandatory Guardrails (R1-R5)
 
 1. **Write Boundary & Honesty**:
-   - Builder workers write ONLY inside their exclusive isolated worktree and `write_whitelist`.
+   - Builder workers write ONLY inside their exclusive isolated worktree and `write_whitelist`. Orca does NOT provide a native platform-level single-worktree write lock; single-writer exclusivity is enforced by team protocol via `new-child` isolated worktree + `write_whitelist` + `worker-stop` before takeover. Never claim platform-level automatic mutual-exclusion interception.
    - Reviewer / Verifier / Adversarial Verifier / Researcher / Steward workers MUST NOT modify product source files; verify clean tree with `git status --short` and `git diff` before and after execution. Do not claim Orca has a platform-level read-only worker mode.
    - Never touch `~/.orca/bots/*` or alter the local Bot roster.
 2. **Context Hub Read-Only**:

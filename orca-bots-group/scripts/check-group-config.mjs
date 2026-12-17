@@ -33,7 +33,7 @@ const SENSITIVE_DIR_NAMES = new Set(['.orca', 'node_modules', '__pycache__']);
 const SENSITIVE_FILE_PATTERNS = [/\.sqlite[^/]*$/i, /\.log$/i];
 
 const LEAK_RULES = Object.freeze([
-  ['leak-abs-posix-home', 'POSIX home absolute path', /(?<![A-Za-z0-9_~./])\/(?:home|Users)\/[A-Za-z0-9._-]+\//],
+  ['leak-abs-posix-home', 'POSIX home absolute path', /(?<![A-Za-z0-9_~./])\/(?:home|Users)\/[A-Za-z0-9._-]+(?![A-Za-z0-9._-])/],
   ['leak-abs-win-users', 'Windows drive user directory path', /(?<![A-Za-z0-9])[A-Za-z]:[\\/]Users[\\/]/i],
   ['leak-abs-wsl-mount', 'WSL /mnt/<drive>/ path', /(?<![A-Za-z0-9_./])\/mnt\/[a-z]\//i],
   ['leak-file-uri', 'file:/// URI', /\bfile:\/\/\//i],
@@ -42,7 +42,7 @@ const LEAK_RULES = Object.freeze([
   ['leak-orca-session-id', 'Internal orca_session_id: prefix', /\borca_session_id:/i],
   ['leak-bot-group-member', 'Internal bot-group-member- prefix', /\bbot-group-member-/i],
   ['leak-orca-session-env', 'ORCA_SESSION_ID marker', /\bORCA_SESSION_ID\b/],
-  ['leak-github-token', 'GitHub token prefix', /(?<![A-Za-z0-9_])(?:ghp_[A-Za-z0-9]{8,}|github_pat_[A-Za-z0-9_]{8,})/],
+  ['leak-github-token', 'GitHub token prefix', /(?<![A-Za-z0-9_])(?:gh[pousr]_[A-Za-z0-9_]{8,}|github_pat_[A-Za-z0-9_]{8,})/],
   ['leak-openai-key', 'OpenAI-style sk- key', /(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_-]{8,}/],
   ['leak-aws-key', 'AWS AKIA access key', /(?<![A-Za-z0-9])AKIA[0-9A-Z]{12,}\b/],
   ['leak-pem-private-key', 'PEM private key header/footer', /-----+(?:BEGIN|END) [A-Z0-9 ]*PRIVATE KEY-----+/],
@@ -174,7 +174,7 @@ function iterateNonFencedLines(markdown, visitor) {
   for (let idx = 0; idx < lines.length; idx += 1) {
     const line = lines[idx];
     if (fenceChar === null) {
-      const openMatch = /^\s*(`{3,}|~{3,})/.exec(line);
+      const openMatch = /^\s*(`{3,})[^`]*$/.exec(line) ?? /^\s*(~{3,})/.exec(line);
       if (openMatch) {
         fenceChar = openMatch[1][0];
         fenceLen = openMatch[1].length;
@@ -239,23 +239,36 @@ export function extractMarkdownLinks(markdown) {
   return links;
 }
 
-function resolveRelativeLinkTarget(mdFilePath, rawTarget) {
+function resolveRepoLinkTarget(mdFilePath, rawTarget, repoRoot) {
   if (
     rawTarget.startsWith('#') ||
-    rawTarget.startsWith('//') ||
+    /^\/\/[^/]/.test(rawTarget) ||
     /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(rawTarget)
   ) {
-    return null;
+    return { status: 'external' };
   }
   const withoutFrag = rawTarget.split('#')[0].split('?')[0];
-  if (withoutFrag.length === 0) return null;
+  if (withoutFrag.length === 0) return { status: 'external' };
   let decoded = withoutFrag;
   try {
     decoded = decodeURIComponent(withoutFrag);
   } catch {
     decoded = withoutFrag;
   }
-  return path.resolve(path.dirname(mdFilePath), decoded);
+  if (
+    withoutFrag.startsWith('/') ||
+    withoutFrag.startsWith('\\') ||
+    decoded.startsWith('/') ||
+    decoded.startsWith('\\')
+  ) {
+    return { status: 'outside-repo', reason: 'absolute filesystem path' };
+  }
+  const resolved = path.resolve(path.dirname(mdFilePath), decoded);
+  const rel = path.relative(repoRoot, resolved);
+  if (rel === '..' || rel.startsWith(`..${path.sep}`) || rel.startsWith('../') || path.isAbsolute(rel)) {
+    return { status: 'outside-repo', reason: 'escapes repository root', resolved };
+  }
+  return { status: 'ok', resolved };
 }
 
 function loadDenyTerms(denyFilePath) {
@@ -266,7 +279,7 @@ function loadDenyTerms(denyFilePath) {
     .filter((line) => line.length > 0 && !line.startsWith('#'));
 }
 
-function scanTextForLeaks(filePath, text, denyTerms, violations) {
+function scanBuiltinLeaks(filePath, text, violations) {
   const lines = text.split(/\r?\n/);
   for (let i = 0; i < lines.length; i += 1) {
     const lineText = lines[i];
@@ -276,6 +289,15 @@ function scanTextForLeaks(filePath, text, denyTerms, violations) {
         addViolation(violations, rule, filePath, `Disallowed ${label} detected`, lineNo);
       }
     }
+  }
+}
+
+function scanDenyTerms(filePath, text, denyTerms, violations) {
+  if (denyTerms.length === 0) return;
+  const lines = text.split(/\r?\n/);
+  for (let i = 0; i < lines.length; i += 1) {
+    const lineText = lines[i];
+    const lineNo = i + 1;
     for (const term of denyTerms) {
       if (lineText.includes(term)) {
         addViolation(violations, 'leak-deny-term', filePath, `Matched deny-file term: ${term}`, lineNo);
@@ -366,7 +388,7 @@ function checkRolesDirectory(rootDir, violations) {
   }
 }
 
-function walkManagedTree(rootDir, currentDir, denyTerms, checkedFiles, violations) {
+function walkManagedTree(rootDir, repoRoot, currentDir, denyTerms, checkedFiles, violations) {
   for (const name of fs.readdirSync(currentDir).sort()) {
     const fullPath = path.join(currentDir, name);
     const st = fs.lstatSync(fullPath);
@@ -377,7 +399,7 @@ function walkManagedTree(rootDir, currentDir, denyTerms, checkedFiles, violation
         addViolation(violations, 'runtime-artifact-dir', fullPath, `Disallowed runtime directory: ${name}`);
         continue;
       }
-      walkManagedTree(rootDir, fullPath, denyTerms, checkedFiles, violations);
+      walkManagedTree(rootDir, repoRoot, fullPath, denyTerms, checkedFiles, violations);
       continue;
     }
 
@@ -406,8 +428,19 @@ function walkManagedTree(rootDir, currentDir, denyTerms, checkedFiles, violation
 
     if (name.endsWith('.md')) {
       for (const link of extractMarkdownLinks(text)) {
-        const resolved = resolveRelativeLinkTarget(fullPath, link.target);
-        if (resolved && !fs.existsSync(resolved)) {
+        const linkCheck = resolveRepoLinkTarget(fullPath, link.target, repoRoot);
+        if (linkCheck.status === 'external') continue;
+        if (linkCheck.status === 'outside-repo') {
+          addViolation(
+            violations,
+            'link-outside-repo',
+            fullPath,
+            `Markdown link outside repository boundary: ${link.target}`,
+            link.line,
+          );
+          continue;
+        }
+        if (!fs.existsSync(linkCheck.resolved)) {
           addViolation(violations, 'broken-link', fullPath, `Broken relative Markdown link: ${link.target}`, link.line);
         }
       }
@@ -415,12 +448,13 @@ function walkManagedTree(rootDir, currentDir, denyTerms, checkedFiles, violation
 
     const relPosix = path.relative(rootDir, fullPath).split(path.sep).join('/');
     if (!SELF_EXCLUDED_REL_PATHS.has(relPosix)) {
-      scanTextForLeaks(fullPath, text, denyTerms, violations);
+      scanBuiltinLeaks(fullPath, text, violations);
     }
+    scanDenyTerms(fullPath, text, denyTerms, violations);
   }
 }
 
-function checkRootReadme(rootDir, readmePath, denyTerms, checkedFiles, violations) {
+function checkRootReadme(rootDir, repoRoot, readmePath, denyTerms, checkedFiles, violations) {
   if (!fs.existsSync(readmePath) || !fs.lstatSync(readmePath).isFile()) {
     addViolation(violations, 'readme-missing', readmePath, `Root README not found: ${readmePath}`);
     return;
@@ -438,8 +472,19 @@ function checkRootReadme(rootDir, readmePath, denyTerms, checkedFiles, violation
   const rootPrefix = rootDir + path.sep;
   let hasValidIndexLink = false;
   for (const link of extractMarkdownLinks(text)) {
-    const resolved = resolveRelativeLinkTarget(readmePath, link.target);
-    if (!resolved) continue;
+    const linkCheck = resolveRepoLinkTarget(readmePath, link.target, repoRoot);
+    if (linkCheck.status === 'external') continue;
+    if (linkCheck.status === 'outside-repo') {
+      addViolation(
+        violations,
+        'link-outside-repo',
+        readmePath,
+        `Root README Markdown link outside repository boundary: ${link.target}`,
+        link.line,
+      );
+      continue;
+    }
+    const { resolved } = linkCheck;
     if (resolved === rootDir || resolved.startsWith(rootPrefix)) {
       if (fs.existsSync(resolved)) {
         hasValidIndexLink = true;
@@ -464,15 +509,17 @@ function checkRootReadme(rootDir, readmePath, denyTerms, checkedFiles, violation
     );
   }
 
-  scanTextForLeaks(readmePath, text, denyTerms, violations);
+  scanBuiltinLeaks(readmePath, text, violations);
+  scanDenyTerms(readmePath, text, denyTerms, violations);
 }
 
 export function checkGroupConfig(options = {}) {
   const rootDir = path.resolve(options.root ?? 'orca-bots-group');
+  const repoRoot = path.dirname(rootDir);
   const noReadme = Boolean(options.noReadme);
   const readmePath = noReadme
     ? null
-    : path.resolve(options.readme ?? path.join(path.dirname(rootDir), 'README.md'));
+    : path.resolve(options.readme ?? path.join(repoRoot, 'README.md'));
   const denyTerms = options.denyFile ? loadDenyTerms(path.resolve(options.denyFile)) : [];
 
   const violations = [];
@@ -484,10 +531,10 @@ export function checkGroupConfig(options = {}) {
   }
 
   checkRolesDirectory(rootDir, violations);
-  walkManagedTree(rootDir, rootDir, denyTerms, checkedFiles, violations);
+  walkManagedTree(rootDir, repoRoot, rootDir, denyTerms, checkedFiles, violations);
 
   if (!noReadme && readmePath) {
-    checkRootReadme(rootDir, readmePath, denyTerms, checkedFiles, violations);
+    checkRootReadme(rootDir, repoRoot, readmePath, denyTerms, checkedFiles, violations);
   }
 
   return { ok: violations.length === 0, rootDir, readmePath, checkedFiles, violations };
