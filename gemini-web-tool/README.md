@@ -11,7 +11,7 @@ GemLatch 仅支持 **Windows 10/11 x64** 与 **64 位 CPython 3.12**。每个派
 
 ## 全新检出快速开始
 
-前置条件：Windows x64、64 位 CPython 3.12（`py -3.12` 或完整路径，包含 `venv` 和 `pip`）；安装插件还需要 Orca 1.4.276 或更新版本。在仓库根目录执行：
+前置条件：Windows x64、64 位 CPython 3.12（`py -3.12` 或完整路径，包含 `venv` 和 `pip`）；安装插件还需要 Orca 1.4.276 或更新版本。在 `gemini-web-tool/` 目录执行：
 
 ```powershell
 py -3.12 -m venv .venv
@@ -22,17 +22,17 @@ py -3.12 -m venv .venv
 
 ```powershell
 py -3.12 orca-plugin\build_release.py
-# 离线复用本地 wheelhouse
+# 显式复用已就绪的本地 wheelhouse（不联网、不修改目录内容）
 py -3.12 orca-plugin\build_release.py --wheelhouse <wheelhouse-dir>
 ```
 
-`build_release.py` 会核对 `orca-plugin/requirements-win-x64-py312.lock` 中的固定版本和 SHA-256。默认目录 `orca-plugin/wheelhouse/` 缺失或不完整时，脚本会调用：
+`build_release.py` 会核对 `orca-plugin/requirements-win-x64-py312.lock` 中的固定版本和 SHA-256。默认目录 `orca-plugin/wheelhouse/` 缺失或不完整时会调用下面这条命令下载并校验全部锁定依赖（需要联网访问 PyPI），且仅清理与锁定包名对应的过期 wheel，不会删除其他文件：
 
 ```powershell
-python -m pip download --only-binary=:all: --require-hashes -r orca-plugin\requirements-win-x64-py312.lock -d <wheelhouse-dir>
+python -m pip --isolated download --only-binary=:all: --require-hashes -r orca-plugin\requirements-win-x64-py312.lock -d <wheelhouse-dir>
 ```
 
-该下载需要访问 PyPI；已有 `wheelhouse` 时可用 `--wheelhouse <dir>` 直接离线复用。产物为 `dist/GemLatch-Orca-1.8.0.zip` 及同名 `.sha256`。
+显式传入 `--wheelhouse <dir>` 时只读复用，绝不联网下载，也不删除目录内任何文件：目录必须已含全部锁定 wheel 且版本与 SHA-256 一致；无关的 `.whl` 会被忽略（不打包、不删除）；目录未就绪时直接报错并给出手动 `pip download` 提示。空的 `--wheelhouse ""` 会被直接拒绝，不会解析为当前目录。产物为 `dist/GemLatch-Orca-1.8.0.zip` 及同名 `.sha256`。
 
 ### 2. 解包并准备插件
 
@@ -98,8 +98,8 @@ gemini-web '请计算 215 + 78 是多少？只回答整数。'
 | `python verify.py native-registered --task-id ID --worker-dispatch CTX` | 否 | 需要已注册的 Orca worker 身份；属于只读回执核对 |
 | `python verify.py live` | 否 | 需要真实 Gemini 网页、登录会话与网络 |
 | `GEMLATCH_TEST_PYTHON=<abs-python> orca plugin test <plugin-dir> --json` | 是 | 离线校验插件清单、stdio 握手与工具发现 |
-| `python orca-plugin\build_release.py`（省略 `--wheelhouse`） | 否（缺少 wheelhouse 时会联网下载） | 网络访问 PyPI 或 `--wheelhouse <dir>` 离线复用 |
-| `<install-root>\.venv\Scripts\python.exe -E -B -s -X utf8 <install-root>\verify_offline.py`（及同理的 `verify_agent.py`） | 是（prepare 完成后仅 loopback；`verify_agent.py` 使用 Windows DPAPI） | 已准备的发布目录、官方 GemLatch v0.5.1 可执行文件与锁定 wheel 依赖；不需要 Orca 运行、账号或 Tailscale |
+| `python orca-plugin\build_release.py`（省略 `--wheelhouse`） | 是（无需 Orca/账号；默认目录缺 wheel 时需联网，显式 `--wheelhouse` 就绪时可完全离线） | 默认目录缺失或不完整时自动下载并校验锁定依赖，自愈仅清理锁定包名对应的过期 wheel；显式 `--wheelhouse <dir>` 为只读复用，未就绪直接报错并给出手动 `pip download` 提示 |
+| `<install-root>\.venv\Scripts\python.exe -E -B -s -X utf8 <install-root>\verify_offline.py`（及同理的 `verify_agent.py`） | 是（prepare 完成后仅 loopback；`verify_agent.py` 使用 Windows DPAPI） | 已准备的发布目录、官方 GemLatch v0.5.1 可执行文件与锁定 wheel 依赖；不需要 Orca 运行、账号或 Tailscale；清单须有非空 `command` 且 `args` 末尾为 `stdio` |
 | `tailscale funnel` / `--gemlatch-admin open` / 官网绑定与 `send-once` | 否 | 需要真实 Tailscale Funnel、Chrome、Gemini 账号与本人确认 |
 
 当前仓库的离线验证只覆盖 Python 单元测试、`discovery` / `desktop-fixture` / `native-fixture` 夹具、插件 Node 测试和本地打包流程；`verify.py fixture` 依赖已注册的 Orca 项目，真实桌面双轮开发验收仍未通过。完整历史记录见 [docs/acceptance-history.md](docs/acceptance-history.md)。

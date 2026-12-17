@@ -79,7 +79,7 @@ def check_layout(root=None, wheelhouse=None):
         raise ValueError(
             f"缺少 wheelhouse 目录或其中没有已锁定的 wheel 文件：{wheels}\n"
             "请先在源码检出运行 orca-plugin/build_release.py 生成完整发布 ZIP（会自动下载锁定依赖）并解包，再运行 prepare.py；"
-            f"或手动执行 python -m pip download --only-binary=:all: --require-hashes -r \"{lockfile}\" -d \"{wheels}\"；"
+            f"或手动执行 python -m pip --isolated download --only-binary=:all: --require-hashes -r \"{lockfile}\" -d \"{wheels}\"；"
             "也可用 --wheelhouse 指定已有 wheel 目录；GemLatch 官方归档可用 --gemlatch-zip 指定"
             "（wheelhouse 仍须由 build_release.py 或 pip download 准备）。"
         )
@@ -127,12 +127,18 @@ def prepare(archive, wheelhouse=None):
     print(f"已准备 {manifest.parent}\n请在 Orca 执行目录安装并核对它给出的批准信息。")
 
 
+def wheelhouse_argument(value):
+    if not value or not value.strip():
+        raise argparse.ArgumentTypeError("--wheelhouse 不能为空；请指定已就绪的目录，或省略以使用默认目录。")
+    return Path(value)
+
+
 def main():
     sys.stdout.reconfigure(encoding="utf-8")
     sys.stderr.reconfigure(encoding="utf-8")
     parser = argparse.ArgumentParser(description="准备 GemLatch Orca 插件及本地隔离环境。")
     parser.add_argument("--gemlatch-zip", type=Path, help="已下载的官方 v0.5.1 Windows x64 ZIP，用于离线准备")
-    parser.add_argument("--wheelhouse", type=Path, help="包含锁定依赖 wheel 的目录")
+    parser.add_argument("--wheelhouse", type=wheelhouse_argument, help="包含锁定依赖 wheel 的目录")
     args = parser.parse_args()
     try:
         prepare(args.gemlatch_zip, args.wheelhouse)

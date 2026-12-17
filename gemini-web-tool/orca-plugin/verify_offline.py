@@ -167,12 +167,16 @@ def prepared_server(manifest_path=None):
     try:
         [server] = manifest["contributes"]["mcpServers"]
         command, args = server["command"], server["args"]
-        prepared = isinstance(command, str) and command != "gemlatch-prepare-required" and isinstance(args, list) and bool(args)
+        prepared = (isinstance(command, str) and bool(command.strip())
+                    and command != "gemlatch-prepare-required"
+                    and isinstance(args, list) and bool(args)
+                    and all(isinstance(arg, str) for arg in args) and args[-1] == "stdio")
     except (KeyError, TypeError, ValueError):
         prepared = False
     if not prepared:
         raise PluginNotPrepared(
-            f"插件尚未准备：{path} 中的 mcpServers 仍指向 gemlatch-prepare-required 或缺少 command/args。"
+            f"插件尚未准备：{path} 中的 mcpServers 仍指向 gemlatch-prepare-required 或缺少有效的 "
+            "command/args（command 须为非空字符串，args 须为非空字符串列表且末尾为 stdio）。"
             "请先运行 prepare.py；若无法联网下载官方 GemLatch 归档，可用 --gemlatch-zip 指定本机归档。"
         )
     return server
