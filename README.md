@@ -146,6 +146,8 @@ python verify.py native-fixture
 
 其中 `python verify.py discovery` 在本地 `.gemini-state` 初始化回执记录，不启动浏览器原生操作；其余 `desktop-fixture` 与 `native-fixture` 为脚本化离线夹具。`python verify.py fixture` 需要本机运行中的 Orca 桌面且当前项目目录已注册/打开，**不是纯离线夹具**，不能作为纯离线验证替代。真实桌面、官网与 Tailscale Funnel 完整链路未通过验收。
 
+注意：`gemini-web-tool/` 源码检出没有 `.venv` 时，运行 `orca plugin test gemini-web-tool/orca-plugin/plugin --json` 会 exit 1；需要将 `GEMLATCH_TEST_PYTHON` 设为含依赖的 Python 解释器绝对路径，或按 README 构建发布 ZIP 并运行 `prepare.py` 后使用包内解释器。`orca plugin validate` 与 `orca plugin check` 可通过。
+
 对于 `orca-bots-group`，需在仓库根目录运行 Node 24 原生门禁校验与单元测试：
 
 ```sh
