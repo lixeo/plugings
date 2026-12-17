@@ -240,11 +240,7 @@ export function extractMarkdownLinks(markdown) {
 }
 
 function resolveRepoLinkTarget(mdFilePath, rawTarget, repoRoot) {
-  if (
-    rawTarget.startsWith('#') ||
-    /^\/\/[^/]/.test(rawTarget) ||
-    /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(rawTarget)
-  ) {
+  if (rawTarget.startsWith('#')) {
     return { status: 'external' };
   }
   const withoutFrag = rawTarget.split('#')[0].split('?')[0];
@@ -259,9 +255,16 @@ function resolveRepoLinkTarget(mdFilePath, rawTarget, repoRoot) {
     withoutFrag.startsWith('/') ||
     withoutFrag.startsWith('\\') ||
     decoded.startsWith('/') ||
-    decoded.startsWith('\\')
+    decoded.startsWith('\\') ||
+    /^[a-zA-Z]:/.test(withoutFrag) ||
+    /^[a-zA-Z]:/.test(decoded) ||
+    /^file:/i.test(withoutFrag) ||
+    /^file:/i.test(decoded)
   ) {
-    return { status: 'outside-repo', reason: 'absolute filesystem path' };
+    return { status: 'outside-repo', reason: 'absolute filesystem path or file URI' };
+  }
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]+:/.test(withoutFrag)) {
+    return { status: 'external' };
   }
   const resolved = path.resolve(path.dirname(mdFilePath), decoded);
   const rel = path.relative(repoRoot, resolved);

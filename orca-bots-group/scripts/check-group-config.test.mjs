@@ -482,3 +482,56 @@ test('leak-abs-posix-home blocks trailing-slash-free paths without false positiv
   assert.equal(res.ok, false);
   assert.ok(res.violations.some((v) => v.rule === 'leak-abs-posix-home'));
 });
+
+test('resolveRepoLinkTarget rejects Windows drives, UNC/protocol-relative paths, and file URIs while allowing external schemes', (t) => {
+  const disallowedTargets = [
+    'C:/Windows/win.ini',
+    'C:\\Windows\\win.ini',
+    'C:secret.txt',
+    'C%3A/Windows/win.ini',
+    '\\\\server\\share\\file.md',
+    '//server/share/file.md',
+    '//etc/hosts',
+    '///etc/hosts',
+    'file:///etc/hosts',
+    'FILE:///etc/hosts',
+    'file%3A///etc/hosts',
+  ];
+
+  for (const target of disallowedTargets) {
+    const { rootDir, readmePath } = createValidFixture(t);
+    fs.writeFileSync(
+      path.join(rootDir, 'docs', 'matrix.md'),
+      `# Matrix\n\n[Bad](${target})\n`,
+      'utf8',
+    );
+    const res = checkGroupConfig({ root: rootDir, readme: readmePath });
+    assert.equal(res.ok, false, `Expected failure for target: ${target}`);
+    const outsideViolations = res.violations.filter((v) => v.rule === 'link-outside-repo');
+    assert.equal(
+      outsideViolations.length,
+      1,
+      `Expected link-outside-repo for target ${target}, got: ${JSON.stringify(res.violations)}`,
+    );
+    assert.ok(
+      outsideViolations[0].message.includes(target),
+      `Expected violation message to include ${target}, got: ${outsideViolations[0].message}`,
+    );
+    assert.equal(
+      res.violations.some((v) => v.rule === 'broken-link'),
+      false,
+      `Target ${target} should fail as link-outside-repo, not broken-link`,
+    );
+  }
+
+  // Legitimate external links remain allowed
+  const { rootDir, readmePath } = createValidFixture(t);
+  fs.writeFileSync(
+    path.join(rootDir, 'docs', 'matrix.md'),
+    '# Matrix\n\nSee [Web](https://example.com) and [Mail](mailto:user@example.com).\n',
+    'utf8',
+  );
+  const allowedRes = checkGroupConfig({ root: rootDir, readme: readmePath });
+  assert.equal(allowedRes.ok, true, JSON.stringify(allowedRes.violations));
+  assert.equal(allowedRes.violations.length, 0);
+});
