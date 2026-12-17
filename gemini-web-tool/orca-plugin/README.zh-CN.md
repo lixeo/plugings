@@ -2,7 +2,19 @@
 
 通过 Orca 本机 MCP 的 `gemlatch_agent_task` 为固定 Orca Agent 连接登记合成样例，并按原派单号查回。Gemini 官网 Task 在已保存的自定义连接上领取样例和回报。每笔样例有各自的官方 GemLatch **v0.5.1** 队列。`gemlatch_task` 继续读取 1.7.1 的原派单。
 
-官网完整后台验收使用 1.8.0-rc.1。同一已保存的连接通过一次 Once 日程依次领取并回报两笔样例，两笔原号均查回 `completed`。1.8.0 正式 ZIP 复跑离线验收，并通过正式 Orca 安装验证。随发布提供的独立中文验收报告记录各阶段及复核方式。
+本插件支持显式授权的单笔纯文本合成样例，不访问本地文件、代码仓库或命令；仅支持 Windows x64 与 64 位 CPython 3.12。真实桌面双轮开发验收未通过，离线脚本不能替代真机验收。
+
+## 从源码检出构建
+
+在 `gemini-web-tool/` 源码目录执行：
+
+```powershell
+py -3.12 orca-plugin\build_release.py
+# 显式复用已就绪的 wheelhouse（不联网、不修改目录内容）
+py -3.12 orca-plugin\build_release.py --wheelhouse "<wheelhouse-dir>"
+```
+
+默认目录 `orca-plugin/wheelhouse/` 缺失或不完整时，脚本会执行 `python -m pip --isolated download --only-binary=:all: --require-hashes -r orca-plugin\requirements-win-x64-py312.lock -d <wheelhouse-dir>` 下载并校验全部锁定依赖（需要联网访问 PyPI），且仅清理与锁定包名对应的过期 wheel，不会删除目录内其他文件。显式传入 `--wheelhouse <dir>` 时只读复用，绝不联网下载，也不删除目录内任何文件；目录必须已含全部锁定 wheel 且版本与 SHA-256 一致（无关 `.whl` 会被忽略，不打包也不删除）。空的 `--wheelhouse ""` 会被直接拒绝，不会解析为当前目录。产物位于 `dist\GemLatch-Orca-1.8.0.zip`。
 
 ## 安装或从 1.7.1 升级
 
@@ -26,6 +38,8 @@ py -3.12 -X utf8 "$install\prepare.py"
 $vendorZip = Join-Path $env:USERPROFILE 'Downloads\gemlatch-v0.5.1-windows-x86_64.zip'
 py -3.12 -X utf8 "$install\prepare.py" --gemlatch-zip $vendorZip
 ```
+
+若发布目录缺少 `wheelhouse/`（或其中没有 wheel 文件），`prepare.py` 会直接报错并提示改用源码检出的 `build_release.py` 或手动 `python -m pip --isolated download --only-binary=:all: --require-hashes -r ... -d ...`；也可用 `--wheelhouse <dir>` 显式指定本地 wheel 目录。
 
 准备完成后校验并预检。同名安装直接升级 `local.gemlatch`，保留当前 Windows 用户的签名库、DPAPI 连接和任务回执。
 
@@ -213,6 +227,6 @@ orca plugin test $plugin --json
 & $python -E -B -s -X utf8 "$install\verify_agent.py"
 ```
 
-`verify_offline.py` 复测兼容入口，并验证私有表单缺失后的环回关闭。`verify_agent.py` 在隔离的用户数据目录用准备后的实际 stdio 入口、官方 GemLatch 和两个官方 MCP SDK 客户端验证 Agent，覆盖回执隔离、领取与回报、重启地址、状态文件缺失或损坏后的关闭及跨代重试。两个脚本均核对监听下线和已关闭时的回执。许可证与锁定依赖见包内 `THIRD-PARTY-NOTICES.md` 和 `requirements-win-x64-py312.lock`。
+`verify_offline.py` 复测兼容入口，并验证私有表单缺失后的环回关闭；`verify_agent.py` 在隔离的用户数据目录用准备后的实际 stdio 入口、官方 GemLatch 和两个官方 MCP SDK 客户端验证 Agent，覆盖回执隔离、领取与回报、重启地址、状态文件缺失或损坏后的关闭及跨代重试。两个脚本均核对监听下线和已关闭时的回执；未准备的清单会给出清晰错误，已准备清单的 `command` 须为非空字符串且 `args` 末尾为 `stdio`。许可证与锁定依赖见包内 `THIRD-PARTY-NOTICES.md` 和 `requirements-win-x64-py312.lock`。
 
 从源码运行 `orca plugin test .\orca-plugin\plugin --json` 时，使用本项目或 `orca-plugin` 下的 `.venv`，也可用 `GEMLATCH_TEST_PYTHON` 指定已具备测试依赖的解释器绝对路径。解包后的测试使用当前包中 `prepare.py` 生成的解释器路径和 stdio 参数。

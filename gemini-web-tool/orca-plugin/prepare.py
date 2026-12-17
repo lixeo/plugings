@@ -66,21 +66,36 @@ def download_gemlatch(destination):
     raise OSError("官方发布地址未返回符合固定 SHA-256 的 GemLatch 归档。")
 
 
-def prepare(archive):
+def check_layout(root=None, wheelhouse=None):
+    root = Path(root or ROOT)
+    manifest = root / "plugin" / "orca-plugin.json"
+    launcher = root / "plugin" / "gemlatch_orca.py"
+    lockfile = root / "requirements-win-x64-py312.lock"
+    wheels = Path(wheelhouse) if wheelhouse is not None else root / "wheelhouse"
+    missing = [str(path) for path in (manifest, launcher, lockfile) if not path.is_file()]
+    if missing:
+        raise ValueError("发布包不完整，缺少：" + "、".join(missing) + "。请先完整解包发布 ZIP，然后运行同目录下的 prepare.py。")
+    if not wheels.is_dir() or not any(wheels.glob("*.whl")):
+        raise ValueError(
+            f"缺少 wheelhouse 目录或其中没有已锁定的 wheel 文件：{wheels}\n"
+            "请先在源码检出运行 orca-plugin/build_release.py 生成完整发布 ZIP（会自动下载锁定依赖）并解包，再运行 prepare.py；"
+            f"或手动执行 python -m pip --isolated download --only-binary=:all: --require-hashes -r \"{lockfile}\" -d \"{wheels}\"；"
+            "也可用 --wheelhouse 指定已有 wheel 目录；GemLatch 官方归档可用 --gemlatch-zip 指定"
+            "（wheelhouse 仍须由 build_release.py 或 pip download 准备）。"
+        )
+    return root, manifest, launcher, lockfile, wheels
+
+
+def prepare(archive, wheelhouse=None):
     if sys.platform != "win32" or platform.machine().upper() not in ("AMD64", "X86_64") or struct.calcsize("P") != 8:
         raise ValueError("此包需要 Windows x64 和 64 位 CPython 3.12。")
     if sys.version_info[:2] != (3, 12) or sys.implementation.name != "cpython":
         raise ValueError("请使用 py -3.12 或 CPython 3.12 的完整路径运行此脚本。")
-    manifest = ROOT / "plugin" / "orca-plugin.json"
-    launcher = ROOT / "plugin" / "gemlatch_orca.py"
-    lockfile = ROOT / "requirements-win-x64-py312.lock"
-    wheels = ROOT / "wheelhouse"
-    if not all(path.is_file() for path in (manifest, launcher, lockfile)) or not wheels.is_dir():
-        raise ValueError("请先完整解包发布 ZIP，然后运行同目录下的 prepare.py。")
+    root, manifest, launcher, lockfile, wheels = check_layout(ROOT, wheelhouse)
     if archive is not None and not matches(archive, ARCHIVE_SHA256):
         raise ValueError("指定的官方 GemLatch ZIP SHA-256 不匹配。")
 
-    env_dir = ROOT / ".venv"
+    env_dir = root / ".venv"
     venv.EnvBuilder(with_pip=True).create(env_dir)
     scripts = env_dir / "Scripts"
     python = scripts / "python.exe"
@@ -112,14 +127,21 @@ def prepare(archive):
     print(f"已准备 {manifest.parent}\n请在 Orca 执行目录安装并核对它给出的批准信息。")
 
 
+def wheelhouse_argument(value):
+    if not value or not value.strip():
+        raise argparse.ArgumentTypeError("--wheelhouse 不能为空；请指定已就绪的目录，或省略以使用默认目录。")
+    return Path(value)
+
+
 def main():
     sys.stdout.reconfigure(encoding="utf-8")
     sys.stderr.reconfigure(encoding="utf-8")
     parser = argparse.ArgumentParser(description="准备 GemLatch Orca 插件及本地隔离环境。")
     parser.add_argument("--gemlatch-zip", type=Path, help="已下载的官方 v0.5.1 Windows x64 ZIP，用于离线准备")
+    parser.add_argument("--wheelhouse", type=wheelhouse_argument, help="包含锁定依赖 wheel 的目录")
     args = parser.parse_args()
     try:
-        prepare(args.gemlatch_zip)
+        prepare(args.gemlatch_zip, args.wheelhouse)
     except (OSError, ValueError, subprocess.SubprocessError, zipfile.BadZipFile) as error:
         parser.exit(1, f"准备失败。{error}\n若是下载失败，可使用 --gemlatch-zip 指定已下载的官方归档。\n")
 
