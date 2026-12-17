@@ -9,6 +9,20 @@ import tempfile
 from pathlib import Path
 from urllib.parse import urlsplit
 
+HOST_SCHEMA_VERSION = 1
+
+SETTINGS_KEYS = {
+    "mixedPort", "protectedSocksPort", "accountPort", "accountProxyType",
+    "wifiInterface", "tunInterface", "protectedDns", "wifiDns",
+    "tailnetSuffix", "applications", "subscriptionDomains", "reservedNames",
+}
+REQUIRED_SETTINGS_KEYS = {
+    "mixedPort", "protectedSocksPort", "accountPort",
+    "wifiInterface", "tunInterface", "protectedDns", "wifiDns", "applications",
+}
+APPLICATION_KEYS = {"role", "kind", "path"}
+APPLICATION_ROLES = ("browser", "primary", "account", "subscription")
+
 
 def absolute_path(value, env):
     def expand(match):
@@ -44,7 +58,115 @@ def suffix(value):
     return value.lower()
 
 
+def _require_string(value, key_path):
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"{key_path}: expected a non-empty string")
+    return value
+
+
+def _require_string_list(value, key_path, allow_empty=False):
+    if not isinstance(value, list):
+        raise ValueError(f"{key_path}: expected a list")
+    if not allow_empty and not value:
+        raise ValueError(f"{key_path}: expected a non-empty list")
+    for index, item in enumerate(value):
+        _require_string(item, f"{key_path}[{index}]")
+    return value
+
+
+def _require_port(value, key_path, allow_none=False):
+    if allow_none and value is None:
+        return None
+    if type(value) is not int or not 1 <= value <= 65535:
+        raise ValueError(f"{key_path}: expected an integer TCP port between 1 and 65535")
+    return value
+
+
+def _reject_unknown(mapping, allowed, where):
+    for key in mapping:
+        if key not in allowed:
+            prefix = f"{where}.{key}" if where else str(key)
+            raise ValueError(f"{prefix}: unknown setting")
+
+
+def validate_settings(cfg):
+    if not isinstance(cfg, dict):
+        raise ValueError("settings: expected a JSON object")
+    _reject_unknown(cfg, SETTINGS_KEYS, "settings")
+    for key in sorted(REQUIRED_SETTINGS_KEYS):
+        if key not in cfg:
+            raise ValueError(f"settings.{key}: missing required setting")
+    _require_port(cfg["mixedPort"], "mixedPort")
+    _require_port(cfg["protectedSocksPort"], "protectedSocksPort")
+    _require_port(cfg["accountPort"], "accountPort", allow_none=True)
+    if "accountProxyType" in cfg:
+        proxy_type = _require_string(cfg["accountProxyType"], "accountProxyType")
+        if proxy_type not in ("socks5", "http"):
+            raise ValueError("accountProxyType: must be socks5 or http on loopback")
+    for key in ("wifiInterface", "tunInterface"):
+        _require_string(cfg[key], f"settings.{key}")
+    _require_string_list(cfg["protectedDns"], "settings.protectedDns")
+    for index, value in enumerate(cfg["protectedDns"]):
+        try:
+            https_resolver(value, literal=True)
+        except ValueError as exc:
+            raise ValueError(f"protectedDns[{index}]: {exc}") from exc
+    wifi_dns = cfg["wifiDns"]
+    if not isinstance(wifi_dns, dict):
+        raise ValueError("settings.wifiDns: expected an object with servers and template")
+    _reject_unknown(wifi_dns, {"servers", "template"}, "settings.wifiDns")
+    for key in ("servers", "template"):
+        if key not in wifi_dns:
+            raise ValueError(f"settings.wifiDns.{key}: missing required setting")
+    _require_string_list(wifi_dns["servers"], "settings.wifiDns.servers")
+    for index, value in enumerate(wifi_dns["servers"]):
+        try:
+            ipaddress.IPv4Address(value)
+        except (ipaddress.AddressValueError, ValueError) as exc:
+            raise ValueError(f"settings.wifiDns.servers[{index}]: expected an IPv4 address") from exc
+    _require_string(wifi_dns["template"], "settings.wifiDns.template")
+    try:
+        https_resolver(wifi_dns["template"])
+    except ValueError as exc:
+        raise ValueError(f"settings.wifiDns.template: {exc}") from exc
+    applications = cfg["applications"]
+    if not isinstance(applications, list):
+        raise ValueError("settings.applications: expected a list")
+    for index, item in enumerate(applications):
+        where = f"applications[{index}]"
+        if not isinstance(item, dict):
+            raise ValueError(f"{where}: expected an object")
+        _reject_unknown(item, APPLICATION_KEYS, where)
+        for key in ("role", "kind", "path"):
+            if key not in item:
+                raise ValueError(f"{where}.{key}: missing required setting")
+            _require_string(item[key], f"{where}.{key}")
+        if item["role"] not in APPLICATION_ROLES:
+            raise ValueError(f"{where}.role: unknown role {item['role']!r}")
+        if item["kind"] not in ("file", "tree"):
+            raise ValueError(f"{where}.kind: expected file or tree")
+    if "tailnetSuffix" in cfg and cfg["tailnetSuffix"] is not None:
+        _require_string(cfg["tailnetSuffix"], "settings.tailnetSuffix")
+        try:
+            suffix(cfg["tailnetSuffix"])
+        except ValueError as exc:
+            raise ValueError(f"settings.tailnetSuffix: {exc}") from exc
+    if "subscriptionDomains" in cfg:
+        _require_string_list(cfg["subscriptionDomains"], "settings.subscriptionDomains", allow_empty=True)
+        for index, value in enumerate(cfg["subscriptionDomains"]):
+            try:
+                suffix(value)
+            except ValueError as exc:
+                raise ValueError(f"subscriptionDomains[{index}]: {exc}") from exc
+    if "reservedNames" in cfg:
+        _require_string_list(cfg["reservedNames"], "settings.reservedNames", allow_empty=True)
+        for index, value in enumerate(cfg["reservedNames"]):
+            if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9_. -]+\.exe", value, re.I):
+                raise ValueError(f"reservedNames[{index}]: expected executable basename")
+
+
 def compile_settings(cfg, environ=None):
+    validate_settings(cfg)
     env = {k.upper(): v for k, v in (os.environ if environ is None else environ).items()}
     mixed, primary, account = (cfg[k] for k in ("mixedPort", "protectedSocksPort", "accountPort"))
     account_type = cfg.get("accountProxyType", "socks5")
@@ -131,7 +253,7 @@ def compile_settings(cfg, environ=None):
                "proxies": proxies, "rule-providers": providers, "rules": rules,
                "sub-rules": {"protected-traffic": ["IP-CIDR6,::/0,REJECT,no-resolve",
                                                    "NETWORK,tcp,Protected", "NETWORK,udp,Protected", "MATCH,REJECT"]}}
-    host = {"wifiInterface": wifi, "tunInterface": tun, "tunDns": "198.18.0.2",
+    host = {"schemaVersion": HOST_SCHEMA_VERSION, "wifiInterface": wifi, "tunInterface": tun, "tunDns": "198.18.0.2",
             "wifiDns": offline, "wifiDoh": doh, "programs": host_paths}
     return profile, host
 

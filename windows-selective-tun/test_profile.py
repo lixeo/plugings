@@ -3,6 +3,7 @@ import contextlib
 import http.server
 import json
 import os
+import re
 import shutil
 import socket
 import socketserver
@@ -13,7 +14,7 @@ import time
 import unittest
 from pathlib import Path
 
-from build import compile_settings
+from build import HOST_SCHEMA_VERSION, compile_settings
 
 ROOT = Path(__file__).resolve().parent
 EXAMPLE_ENV = {"LOCALAPPDATA": r"C:\Users\Example\AppData\Local",
@@ -58,6 +59,25 @@ class PolicyTest(unittest.TestCase):
             cfg["applications"] = [{"role": "browser", "kind": "tree", "path": path}]
             with self.subTest(path=path), self.assertRaises(ValueError):
                 compile_settings(cfg, EXAMPLE_ENV)
+
+    def test_host_schema_version_and_validation(self):
+        _, host = compile_settings(settings(), EXAMPLE_ENV)
+        self.assertEqual(host["schemaVersion"], HOST_SCHEMA_VERSION)
+        self.assertEqual(host["wifiDns"], ["9.9.9.9", "149.112.112.112"])
+        with self.assertRaisesRegex(ValueError, "unexpected"):
+            compile_settings({**settings(), "unexpected": 1}, EXAMPLE_ENV)
+        patches = [
+            ({"mixedPort": "7890"}, "mixedPort"),
+            ({"mixedPort": True}, "mixedPort"),
+            ({"mixedPort": 70000}, "mixedPort"),
+            ({"protectedDns": "https://1.1.1.1/dns-query"}, "protectedDns"),
+            ({"wifiDns": {"servers": ["9.9.9.9"], "template": "https://dns.quad9.net/dns-query", "extra": 1}}, "wifiDns.extra"),
+            ({"applications": [{"role": "browser", "kind": "tree", "path": r"C:\Tools", "extra": 1}]}, "applications[0].extra"),
+            ({"tailnetSuffix": [1]}, "tailnetSuffix"),
+        ]
+        for patch, key in patches:
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, re.escape(key)):
+                compile_settings({**settings(), **patch}, EXAMPLE_ENV)
 
 
 class LocalServer(socketserver.ThreadingTCPServer):

@@ -7,11 +7,11 @@
 | 检查 | 操作与通过条件 |
 | --- | --- |
 | 普通程序 | 在 TUN 开启时用未登记的程序访问两个独立的 IP 查询站。出口与物理 Wi-Fi 基线一致。若网卡有公网 IPv6，分别测试 `curl.exe -4` 和 `curl.exe -6`。游戏或社交客户端启动后，查看其真实进程是否在 Clash 的 `DIRECT` 连接中双向收发。 |
-| 敏感程序 | 从原图标打开各浏览器，以平时的方式启动 AI 客户端。在浏览器或实际联网的应用进程内请求同一个站点，核对保护出口。检查其子进程、更新后的安装路径及 Clash 连接规则。IPv4 保护线路应让敏感程序的 IPv6 专用目标失败，或经受控的代理端转换后显示预期出口。 |
+| 敏感程序 | 从原图标打开各浏览器，以平时的方式启动 AI 客户端。在浏览器或实际联网的应用进程内请求同一个站点，核对保护出口。检查其子进程、更新后的安装路径及 Clash 连接规则。 |
 | 独立账号 | 在桌面和宿主应用中分别发起一次无写入的真实订阅读取，检查两次实际命中的连接与出口。只测本地端口或首页，无法证明订阅客户端走对了线路。为有目标域名限制的运行时，另测未登记的目标会被拒绝。 |
-| 系统 DNS | TUN 开启后，WLAN 的 IPv4 DNS 应为 `198.18.0.2`。使用随机的新域名做 TXT 查询，并与权威 DNS 的结果对照。假 IP 模式可以本地合成 A 记录，单次 A 查询或缓存命中不足以验收。 |
-| 浏览器 DNS | 从每个日用浏览器打开能生成随机域名、并报告权威侧所见递归地址的检测页。将观察到的**每一个**递归地址与预期解析服务的官方地址段核对。检测页返回空集、验证码、超时或未知归属时应重测。递归 DNS 的 IP 与网页出口 IP 通常不同。可用 [DNSCheck](https://www.dnscheck.tools/) 与 [Cloudflare 地址段](https://www.cloudflare.com/ips/) 对照。 |
-| WebRTC | 在每个日用浏览器用可达的 STUN 服务收集 ICE，等待采集完成。记录 host、srflx、relay 候选和地址类型。只有 mDNS 名称，或采集完成且无候选，符合本方案的严格样例。若出现运营商公网 IPv4/IPv6 或本机局域网字面地址，停止使用该配置并核对 UDP 规则、浏览器策略和真实进程路径。可用 [WebRTC 官方示例](https://webrtc.github.io/samples/src/content/peerconnection/trickle-ice/) 复现。 |
+| 系统 DNS | TUN 开启后，WLAN 的 IPv4 DNS 应为 `198.18.0.2`。使用随机的新域名做 TXT 查询，并与权威 DNS 的结果对照。假 IP 模式可以本地合成 A 记录，单次 A 查询或缓存命中不足以验收。若 WLAN 仍有残留 IPv6 DNS，工具不会修改；`Check` 会告警，需关闭 IPv6 DNS/DHCPv6 或单独验收该路径。 |
+| 浏览器 DNS | 从每个日用浏览器打开能生成随机域名、并报告权威侧所见递归地址的检测页。将观察到的**每一个**递归地址与预期解析服务的官方地址段核对。检测页返回空集、验证码、超时或未知归属时应重测。递归 DNS 的 IP 与网页出口 IP 通常不同。 |
+| WebRTC | 在每个日用浏览器用可达的 STUN 服务收集 ICE，等待采集完成。记录 host、srflx、relay 候选和地址类型。只有 mDNS 名称，或采集完成且无候选，符合本方案的严格样例。若出现运营商公网 IPv4/IPv6 或本机局域网字面地址，停止使用该配置并核对 UDP 规则、浏览器策略和真实进程路径。 |
 | 语言与时区 | 在真实页面同时看 `navigator.language`、`Intl.DateTimeFormat().resolvedOptions().timeZone` 和开发者工具内请求的 `Accept-Language`。确认首选语言、地区时区和 Windows 的预期值一致。 |
 | 私网与移动端 | 用 `tailscale status`、`tailscale ping <对端>` 区分直连与 DERP 中继。另从在线对端实际开远程桌面测操作延迟。Android 分别在平板浏览器、直连应用和 Orca 连接的电脑端 Agent 中验收。三者的执行位置和出口可能不同。 |
 
@@ -38,9 +38,13 @@ dig +tcp @198.18.0.2 whoami.cloudflare TXT CH
 
 | 场景 | 操作 | 应观察到的结果 |
 | --- | --- | --- |
-| 只中断保护出口 | 保持 TUN、主 Clash 和独立账号线路运行，只停止保护入口。使用新请求并禁用缓存。 | 登记的浏览器和常规 AI 拒绝新连接。新的公共 DNS 查询失败。独立账号仍按自己的线路工作。同一时间，用已有地址并保留主机名和证书验证，普通程序还能建立物理 HTTPS 连接。 |
-| 只关 TUN | 保持各回环入口运行。等待 Windows DNS 切到已登记的 Wi-Fi DoH。 | 普通程序能解析新域名、访问网页。用敏感程序对照同一可达的公网目标，直接走物理 WLAN 应被阻断。应用明确使用的独立回环代理可继续工作。 |
-| 完全退出主 Clash | 确认主进程、TUN 设备和它的监听均已退出，独立线路若需要可保留。 | 普通程序能经 Wi-Fi 解析并建立 TLS。已登记程序向物理公网直出的尝试被防火墙阻断。需要独立账号在这时仍可用的部署，应实测不依赖主 Clash 的备用代理和订阅读取。 |
+| 只中断保护出口 | 保持 TUN、主 Clash 和独立账号线路运行，只停止保护入口。使用新请求并禁用缓存。 | 登记的浏览器和常规 AI 拒绝新连接；新的公共 DNS 查询失败；Account 仍按自己的线路工作；普通程序用已有地址并保留主机名和证书验证仍能建立物理 HTTPS 连接。 |
+| 只关 TUN | 保持各回环入口运行，等 Windows DNS 切到已登记的 Wi-Fi DoH。 | 普通程序能解析新域名、访问网页；敏感程序对照同一可达公网目标时直接走物理 WLAN 应被阻断；显式使用独立回环代理可继续工作。 |
+| 完全退出主 Clash | 确认主进程、TUN 设备和监听均已退出，独立线路按需保留。 | 普通程序经 Wi-Fi DoH 解析并建立 TLS；已登记程序直接物理公网直出被防火墙阻断；主配置的进程规则与 `subscriptionDomains` 白名单随主 Clash 退出而失效，需要独立账号的部署应实测备用代理和订阅读取。 |
+
+**Account/subscription 的 DNS/流量实际行为**：TUN 开启且主 Mihomo 运行时，Windows 的 IPv4 DNS 指向 `198.18.0.2`，需要公网解析的域名由 Mihomo 按进程规则分流；Account 与 subscription 批准域名的 A/AAAA 查询由 Mihomo 本地 fake-ip 合成应答，实际连接经 Account 端解析目标域名，因此可在保护出口中断时继续工作。但它们经 TUN 发出的非 A/AAAA 公共 DNS 查询（如 TXT）仍需 Mihomo 上游 `#Protected`，保护出口断开时会失败；subscription 的未批准域名按 `RULE-SET,subscription,REJECT` 拒绝。关闭 TUN 或退出主 Clash 后，主配置不再接管系统流量，登记程序不能直接走物理 WLAN，只有显式指向回环账号入口的流量可继续经 Account 出网。
+
+## 排查
 
 **排查 DNS 时**，先确认 TUN 状态。落地中断且 TUN 开启时，普通数据仍有 Wi-Fi 路径，但新域名也可能打不开。先关 TUN，确认 WLAN 的 DNS 已切换，再按「新域名解析 → 同一域名 HTTPS → 两个站点查出口」依次检查。若只有某个国外站点在物理网络不可达，再用已知可达的本地站点作对照。用 `curl.exe --resolve 主机:443:已知地址 https://主机/` 可以单独验证物理 HTTPS 与证书。
 
@@ -53,15 +57,9 @@ dig +tcp @198.18.0.2 whoami.cloudflare TXT CH
 ```powershell
 $env:MIHOMO_BIN = (Get-Command mihomo.exe).Source
 py -3 -B -m unittest -v test_profile
-.\Test-Host.ps1
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Test-Host.ps1
 ```
 
-如果内核不在 PATH，将 `MIHOMO_BIN` 设为其绝对路径。输出中 `test_process_routing_and_protected_outage` 应为 `ok`。显示 `skipped` 只代表静态生成测试完成。PowerShell 测试模拟系统设置写入，覆盖两种 DNS 模式、切换幂等性、接口身份、并发修改、独立 DoH 设置保留、静态地址和 DHCP 撤回。
+如果内核不在 PATH，将 `MIHOMO_BIN` 设为其绝对路径。输出中 `test_process_routing_and_protected_outage` 应为 `ok`。显示 `skipped` 只代表静态生成测试完成。PowerShell 测试模拟系统设置写入，覆盖两种 DNS 模式、切换幂等性、接口身份、并发修改、独立 DoH 设置保留、静态地址和 DHCP 撤回，以及恢复/回滚安全、原子安装、陈旧规则清理、IPv6 空行、卸载清理和运行循环节奏。
 
-## 发布时的验证记录
-
-- 参考 Windows 主机上，三个日用浏览器的 HTTPS 都走保护出口。三次权威 DNS 采集分别观察到 6、3、3 个递归地址，均属于选定解析商。ICE 均采集完毕，两个浏览器无候选，另一个只报告 mDNS。首选语言、页面时区符合配置。
-- 真实停止保护入口约 6 秒。三个浏览器原先都能访问的两个站点全部失败，一项登记的 AI 运行时也被阻断。新域名得到 `SERVFAIL`，两种入口下的独立账号仍可读取真实订阅。物理 HTTPS 持续可用，恢复后保护出口重新可达。
-- 已在同一台主机较早的独立测试中完全退出主 Clash，确认普通程序物理 TLS、新域名解析、敏感程序物理阻断和备用订阅通道。只关 TUN 的另一次测试还验证了普通网页、物理 IPv4 与 IPv6。退出初期部分公网回显站曾发生 DNS 错误，故验收时需记录 DNS 切换完成的时间和已知可达的对照目标。
-- 八款普通应用共核对 65 个已安装路径，两个运行中的客户端观察到双向直连流量。其余六款缺少真实会话。已从一个 AI 客户端的实际可执行文件核对保护出口。本轮没有发起 Claude 或该客户端的真实模型请求。私网中继可达，远程桌面对端离线，移动设备没有接入此次复测。
-- 通用模板通过 Mihomo v1.19.32 的配置校验与六条进程路径的本机端到端测试。另将生成的配置接到参考主机的真实上游，直接验证了浏览器与独立账号的不同公网出口、UDP/TCP DNS 的出口，以及只切断测试入口后浏览器和新 DNS 请求失败、账号出口继续可用。Windows 主机工具在真实物理 Wi-Fi 完成只读 DoH 探测，撤回逻辑通过 Windows PowerShell 5.1 和 PowerShell 7 测试。通用工具的管理员安装与卸载仍需部署者在目标环境验收，本次没有用它替换参考主机的在用配置。
+Windows 11 默认 Restricted 执行策略会拦截直接运行的 `.ps1`；如本机已收紧执行策略，请使用 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File ...`。
