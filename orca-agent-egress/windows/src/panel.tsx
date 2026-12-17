@@ -281,6 +281,17 @@ function parseAgentCommand(raw: string, windows: boolean): { program: string; ar
   return { program: split[1], args: (split[2] ?? '').trim() }
 }
 
+function stripOuterQuotes(value: string): string {
+  const text = value.trim()
+  if (text.length >= 2) {
+    const first = text[0]
+    if ((first === '"' || first === "'") && text[text.length - 1] === first) {
+      return text.slice(1, -1).trim()
+    }
+  }
+  return text
+}
+
 function nodeCommandPrefix(node: string, windows: boolean): string {
   if (/^[A-Za-z0-9_.-]+$/.test(node)) return node
   const quoted = quoteArgument(node, windows)
@@ -296,7 +307,7 @@ function NativeSetup({ live, disabled }: { live: Snapshot; disabled: boolean }) 
     {live.native.error || '启动器服务在当前 Orca 主机不可用。'}
   </Callout>
   const agent = (read(setupAgent) ?? live.agents[0]?.id ?? '').trim().toLowerCase()
-  const node = read(setupNode).trim()
+  const node = stripOuterQuotes(read(setupNode))
   const program = read(setupProgram).trim()
   const canUseNode = isUsableNodePath(node)
   const parsed = parseAgentCommand(program, live.native.windows)

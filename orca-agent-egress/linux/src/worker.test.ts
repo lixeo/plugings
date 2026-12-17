@@ -1,6 +1,6 @@
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { assert, mockHost, mountWorker, test } from 'orca/testing'
+import { assert, hostError, mockHost, mountWorker, test } from 'orca/testing'
 import { assertValidSocketPath, selectSocketBaseDir } from './broker.mjs'
 import { AGENT_ID, isAgentId, parsePolicy, selectRoute } from './policy.mjs'
 import { hopHeaders } from './upstream.mjs'
@@ -224,5 +224,29 @@ test('re-activation disposes the previous instance and drops stale settings load
     assert.equal(disposed.includes('new:settings'), true)
   } finally {
     worker.deactivate()
+  }
+})
+
+test('strict defaults off unless explicitly enabled and config view reports read errors', async () => {
+  const policyText = JSON.stringify({ version: 1, global: 'block', upstreams: {}, agents: {} })
+  const defaultConfig = worker.readConfiguration({ policy: policyText }, { exists: () => false })
+  assert.equal(defaultConfig.strict, false)
+  assert.equal(defaultConfig.error, null)
+  assert.equal(worker.readConfiguration({ strict: true, policy: policyText }, { exists: () => false }).strict, true)
+  assert.equal(worker.readConfiguration({ strict: false, policy: policyText }, { exists: () => false }).strict, false)
+
+  const host = mockHost({
+    results: { 'settings.get': () => { throw hostError('unavailable', 'boom') } }
+  })
+  const mounted = await mountWorker(worker, { host })
+  try {
+    const view = await mounted.request('egress.config')
+    assert.equal(view.strict, true)
+    assert.equal(view.error, 'Orca settings could not be read.')
+    const status = await mounted.request('egress.status')
+    assert.equal(status.strict, true)
+    assert.match(status.error ?? '', /could not be read/)
+  } finally {
+    await mounted.deactivate()
   }
 })

@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process'
-import { existsSync } from 'node:fs'
+import { closeSync, existsSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import http from 'node:http'
 import { tmpdir } from 'node:os'
@@ -7,6 +7,7 @@ import { isAbsolute, join, relative, resolve as resolvePath } from 'node:path'
 import { promisify } from 'node:util'
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
 import { LOCK_FILE, releaseLockIfOwnedSync, startNativeBridge, tryReclaimStaleLock } from './native-bridge'
+import { createLockFileSync } from './native-lock'
 import {
   BRIDGE_DIR, BRIDGE_FILE, AGENT_ID_PATTERN, codexTerminalArgs, currentBot, isStructuredSession,
   launchOverlay, resolveOrcaCli, selectedBot, sign
@@ -425,5 +426,60 @@ test('native route waits for the full probe timeout budget', async () => {
   } finally {
     await worker.deactivate()
     await fixture.remove()
+  }
+})
+
+test('bridge accepts Bot IDs with uppercase letters and 65-128 characters', async () => {
+  const fixture = await tempProfile()
+  const targets: unknown[] = []
+  const bridge = await startNativeBridge(fixture.path, async (target) => {
+    targets.push(target)
+    return { kind: 'allow', env: { HTTPS_PROXY: primary.url } }
+  })
+  try {
+    const { port, key } = JSON.parse(await readFile(join(fixture.path, BRIDGE_DIR, BRIDGE_FILE), 'utf8'))
+    let sequence = 0
+    const post = (payload: string) => new Promise<number>((resolve, reject) => {
+      const nonce = (++sequence).toString(16).padStart(48, '0')
+      const req = http.request({
+        hostname: '127.0.0.1', port, path: '/native/route', method: 'POST', agent: false,
+        headers: {
+          'content-type': 'application/json', 'content-length': Buffer.byteLength(payload),
+          'x-egress-nonce': nonce, 'x-egress-mac': sign(key, 'request', nonce, payload)
+        }
+      }, (res) => {
+        res.once('end', () => resolve(res.statusCode ?? 0))
+        res.resume()
+      })
+      req.once('error', reject)
+      req.end(payload)
+    })
+    const longBot = 'B'.repeat(128)
+    assert.equal(await post(JSON.stringify({ agent: 'codex', botId: 'Bot-A' })), 200)
+    assert.equal(await post(JSON.stringify({ agent: 'codex', botId: longBot })), 200)
+    assert.equal(await post(JSON.stringify({ agent: 'codex', botId: 'B'.repeat(129) })), 400)
+    assert.deepEqual(targets, [{ agent: 'codex', botId: 'Bot-A' }, { agent: 'codex', botId: longBot }])
+  } finally {
+    bridge.close()
+    await fixture.remove()
+  }
+})
+
+test('lock creation removes a partial lock when writing or closing fails', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'orca-lock-fault-'))
+  try {
+    const lockPath = join(root, 'native-bridge.lock')
+    assert.throws(() => createLockFileSync(lockPath, '{}', {
+      write: () => { throw new Error('write failed') }
+    }), /write failed/)
+    assert.equal(existsSync(lockPath), false)
+    assert.throws(() => createLockFileSync(lockPath, '{}', {
+      close: (fd) => { closeSync(fd); throw new Error('close failed') }
+    }), /close failed/)
+    assert.equal(existsSync(lockPath), false)
+    assert.equal(createLockFileSync(lockPath, 'payload'), 'created')
+    assert.equal(await readFile(lockPath, 'utf8'), 'payload')
+  } finally {
+    await rm(root, { recursive: true, force: true })
   }
 })

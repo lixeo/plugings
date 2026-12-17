@@ -160,3 +160,20 @@ test('quotes agent program paths safely and accepts Node paths with spaces', asy
     await view.unmount()
   }
 })
+
+test('strips matching outer quotes around the Node.js path before quoting', async () => {
+  const windows = { ...sampleSnapshot.native, windows: true, launcher: 'C:\\Orca Profile\\launcher.mjs' }
+  const view = await mount(panel, { host: mockHost({
+    requests: { 'egress.read': { ...sampleSnapshot, native: windows } }
+  }) })
+  try {
+    await view.select({ label: '代理出口配置' }, 'chat')
+    await view.type({ label: 'Node.js 程序' }, '"C:\\Program Files\\nodejs\\node.exe"', { replace: true })
+    await view.type({ label: '原 Agent 命令' }, 'C:\\Agent Programs\\codex.exe')
+    assert.equal(view.valueOf({ label: '接入命令' }),
+      '& "C:\\Program Files\\nodejs\\node.exe" "C:\\Orca Profile\\launcher.mjs" --agent codex -- "C:\\Agent Programs\\codex.exe"')
+    assert.deepEqual(view.errors, [])
+  } finally {
+    await view.unmount()
+  }
+})

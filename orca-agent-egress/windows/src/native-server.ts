@@ -1,7 +1,7 @@
 import http from 'node:http'
 import { createConnection } from 'node:net'
 import { matchesMac, sign } from './native-launcher.mjs'
-import { AGENT_ID, type NativeDecision, type NativeTarget } from './protocol'
+import { AGENT_ID, BOT_ID, type NativeDecision, type NativeTarget } from './protocol'
 
 export const MAX_BODY_BYTES = 2_048
 export const NONCE_TTL_MS = 60_000
@@ -79,7 +79,7 @@ function parseTarget(json: string): NativeTarget | null {
     if (!value || typeof value.agent !== 'string' || !AGENT_ID.test(value.agent)) return null
     const { agent, botId } = value
     if (botId !== undefined && botId !== null &&
-        (typeof botId !== 'string' || !AGENT_ID.test(botId))) return null
+        (typeof botId !== 'string' || !BOT_ID.test(botId))) return null
     return { agent, botId }
   } catch {
     return null

@@ -16,22 +16,43 @@ export function isPidAlive(pid: number): boolean {
   }
 }
 
-function tryCreateLockFileSync(lockPath: string, payload: string): 'created' | 'exists' {
+type LockFs = {
+  open: (path: string, flags: string, mode?: number) => number
+  write: (fd: number, data: string) => number
+  close: (fd: number) => void
+  unlink: (path: string) => void
+}
+
+const defaultLockFs: LockFs = {
+  open: (path, flags, mode) => openSync(path, flags, mode),
+  write: (fd, data) => writeSync(fd, data),
+  close: (fd) => { closeSync(fd) },
+  unlink: (path) => { unlinkSync(path) },
+}
+
+export function createLockFileSync(
+  lockPath: string, payload: string, ops: Partial<LockFs> = {}
+): 'created' | 'exists' {
+  const fs = { ...defaultLockFs, ...ops }
   let fd: number
   try {
-    fd = openSync(lockPath, 'wx', 0o600)
+    fd = fs.open(lockPath, 'wx', 0o600)
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'EEXIST') return 'exists'
     throw error
   }
+  let closed = false
   try {
-    writeSync(fd, payload)
+    fs.write(fd, payload)
+    fs.close(fd)
+    closed = true
   } catch (error) {
-    try { closeSync(fd) } catch { /* ignore */ }
-    try { unlinkSync(lockPath) } catch { /* ignore */ }
+    if (!closed) {
+      try { fs.close(fd) } catch { /* ignore */ }
+    }
+    try { fs.unlink(lockPath) } catch { /* ignore */ }
     throw error
   }
-  closeSync(fd)
   return 'created'
 }
 
@@ -101,7 +122,7 @@ export async function withBridgeLock<T>(dir: string, fn: () => Promise<T>): Prom
   const payload = JSON.stringify({ ownerToken, pid: process.pid, startedAt: Date.now() })
   let acquired = false
   for (let attempt = 1; attempt <= 25; attempt++) {
-    if (tryCreateLockFileSync(lockPath, payload) === 'created') {
+    if (createLockFileSync(lockPath, payload) === 'created') {
       acquired = true
       break
     }
@@ -121,21 +142,19 @@ export function cleanupDescriptorLocked(
   lockPath: string, descriptorPath: string, instanceId: string
 ): void {
   const ownerToken = randomUUID()
+  const payload = JSON.stringify({ ownerToken, pid: process.pid, startedAt: Date.now() })
   let lockAcquired = false
   try {
     for (let attempt = 0; attempt < 2; attempt++) {
-      let created = false
       try {
-        const fd = openSync(lockPath, 'wx', 0o600)
-        try { writeSync(fd, JSON.stringify({ ownerToken, pid: process.pid, startedAt: Date.now() })) }
-        finally { closeSync(fd) }
-        created = true
-        lockAcquired = true
-        break
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') return
-        if (attempt === 1 || tryReclaimStaleLockSync(lockPath) !== 'retry') return
+        if (createLockFileSync(lockPath, payload) === 'created') {
+          lockAcquired = true
+          break
+        }
+      } catch {
+        return
       }
+      if (attempt === 1 || tryReclaimStaleLockSync(lockPath) !== 'retry') return
     }
     if (!lockAcquired) return
     const current = JSON.parse(readFileSync(descriptorPath, 'utf8'))

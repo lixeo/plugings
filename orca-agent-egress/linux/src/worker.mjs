@@ -41,7 +41,7 @@ export function resolveRuntimePath(settings, { home = homedir(), exists = exists
 
 export function readConfiguration(settings, options = {}) {
   // An unreadable setting must never be interpreted as opting out.
-  const strict = settings.strict !== false
+  const strict = settings?.strict === true
   let policy
   try {
     policy = parsePolicy(settings.policy)
@@ -165,11 +165,11 @@ async function structuredWorkspace(event) {
   return workspaceType.isDirectory() && cwdType.isDirectory() ? workspace : null
 }
 
-function buildConfigView(raw) {
+function buildConfigView(raw, error = null) {
   const settings = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {}
   const runtime = resolveRuntimePath(settings)
   return {
-    strict: settings.strict !== false,
+    strict: settings.strict === true,
     runtimePath: typeof settings.runtimePath === 'string' ? settings.runtimePath : '',
     stateDirectory: typeof settings.stateDirectory === 'string' ? settings.stateDirectory : '',
     policy: typeof settings.policy === 'string' ? settings.policy : DEFAULT_POLICY_TEXT,
@@ -178,6 +178,7 @@ function buildConfigView(raw) {
     effectiveRuntimePath: runtime.runtimePath,
     runtimePathSource: runtime.source,
     runtimePathError: runtime.error,
+    error,
   }
 }
 
@@ -226,9 +227,11 @@ export default function activate(orca) {
   reload()
 
   async function configView() {
-    let raw = {}
-    try { raw = await orca.settings.get() } catch { raw = {} }
-    return buildConfigView(raw)
+    try {
+      return buildConfigView(await orca.settings.get())
+    } catch {
+      return { ...buildConfigView({}), strict: true, error: 'Orca settings could not be read.' }
+    }
   }
 
   function reload() {

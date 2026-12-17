@@ -40,15 +40,6 @@ const upstreamLabels = {
   blocked: 'Proxy blocked',
 }
 
-function emptyDraft() {
-  return {
-    strict: false,
-    runtimePath: '',
-    stateDirectory: '',
-    policy: '{\n  "version": 1,\n  "global": "block",\n  "upstreams": {},\n  "agents": {}\n}',
-  }
-}
-
 function parsePolicyText(text) {
   try {
     const value = JSON.parse(text)
@@ -73,12 +64,14 @@ function readUpstreams(policy) {
 }
 
 function writeUpstreams(rows) {
-  const upstreams = {}
+  const upstreams = new Map()
   for (const row of rows) {
+    const id = String(row.id)
+    if (upstreams.has(id)) throw new Error(`Upstream ID "${id || '(empty)'}" is duplicated.`)
     const port = /^\d+$/.test(String(row.port).trim()) ? Number(row.port) : row.port
-    upstreams[row.id] = { host: row.host, port, probe: row.probe }
+    upstreams.set(id, { host: row.host, port, probe: row.probe })
   }
-  return upstreams
+  return Object.fromEntries(upstreams)
 }
 
 function readOverrides(policy) {
@@ -91,14 +84,18 @@ function readOverrides(policy) {
 }
 
 function writeOverrides(rows) {
-  const agents = {}
-  for (const row of rows) agents[row.agent] = row.rule
-  return agents
+  const agents = new Map()
+  for (const row of rows) {
+    const agent = String(row.agent)
+    if (agents.has(agent)) throw new Error(`Agent ID "${agent || '(empty)'}" is duplicated.`)
+    agents.set(agent, row.rule)
+  }
+  return Object.fromEntries(agents)
 }
 
 function draftFrom(config) {
   return {
-    strict: config.strict !== false,
+    strict: config.strict === true,
     runtimePath: config.runtimePath,
     stateDirectory: config.stateDirectory,
     policy: config.policy,
@@ -123,6 +120,7 @@ async function loadConfig() {
       effectiveRuntimePath: next.effectiveRuntimePath,
       runtimePathSource: next.runtimePathSource,
       runtimePathError: next.runtimePathError,
+      error: next.error ?? null,
       strict: next.strict,
       runtimePath: next.runtimePath,
       stateDirectory: next.stateDirectory,
@@ -139,7 +137,14 @@ function mutatePolicy(change) {
   if (!current) return
   const parsed = parsePolicyText(current.policy)
   if (parsed.error) { set(formError, parsed.error); return }
-  const next = change(JSON.parse(JSON.stringify(parsed.value)))
+  let next
+  try {
+    next = change(JSON.parse(JSON.stringify(parsed.value)))
+  } catch (reason) {
+    set(formError, reason instanceof Error ? reason.message : String(reason))
+    set(formNotice, '')
+    return
+  }
   set(draft, { ...current, policy: JSON.stringify(next, null, 2) })
   set(formError, '')
   set(formNotice, '')
@@ -306,6 +311,7 @@ function ConfigCard({ disabled }) {
   return <Card title="Configuration">
     <Stack gap="md">
       <Text size="sm" muted>Edit settings here or under Settings → Plugins → Agent Egress Control. Validation uses the same policy checks as launch time.</Text>
+      {config.error && <Callout tone="danger" icon="error" title="Settings"><Text>{config.error}</Text></Callout>}
       <Switch label="Enforce isolation on supported agent launches" checked={form.strict}
         disabled={disabled} onChange={(strict) => set(draft, { ...form, strict })} />
       <Input label="Linux launcher path" value={form.runtimePath} disabled={disabled} maxLength={4096}

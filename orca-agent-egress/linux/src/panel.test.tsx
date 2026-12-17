@@ -86,3 +86,49 @@ test('shows validation errors and accepts advanced JSON editing', async () => {
     await view.unmount()
   }
 })
+
+test('shows settings read errors from config view', async () => {
+  const view = await mount(panel, { host: mockHost({
+    requests: {
+      'egress.status': status,
+      'egress.config': config({ strict: true, error: 'Orca settings could not be read.' }),
+    }
+  }) })
+  try {
+    assert.ok(view.find({ text: 'Orca settings could not be read.' }))
+    assert.deepEqual(view.errors, [])
+  } finally {
+    await view.unmount()
+  }
+})
+
+test('rejects duplicate upstream and agent IDs without dropping rows', async () => {
+  const policy = JSON.stringify({
+    version: 1, global: 'one',
+    upstreams: {
+      one: { host: '127.0.0.1', port: 8080, probe: 'https://one.example.test/health' },
+      two: { host: '127.0.0.1', port: 8081, probe: 'https://two.example.test/health' },
+    },
+    agents: { codex: 'one', dsh: 'two' },
+  }, null, 2)
+  const view = await mount(panel, {
+    host: mockHost({ requests: { 'egress.status': status, 'egress.config': config({ policy }) } })
+  })
+  try {
+    const upstreams = view.findAll({ label: 'Upstream ID' })
+    assert.equal(upstreams.length, 2)
+    await view.type(upstreams[1], 'one', { replace: true })
+    assert.ok(view.find({ text: /Upstream ID "one" is duplicated/ }))
+    assert.equal(view.findAll({ label: 'Upstream ID' }).length, 2)
+    assert.equal(view.valueOf(view.findAll({ label: 'Upstream ID' })[0]), 'one')
+    const agents = view.findAll({ label: 'Agent ID' })
+    assert.equal(agents.length, 2)
+    await view.type(agents[1], 'codex', { replace: true })
+    assert.ok(view.find({ text: /Agent ID "codex" is duplicated/ }))
+    assert.equal(view.findAll({ label: 'Agent ID' }).length, 2)
+    assert.equal(view.valueOf(view.findAll({ label: 'Agent ID' })[0]), 'codex')
+    assert.deepEqual(view.errors, [])
+  } finally {
+    await view.unmount()
+  }
+})
