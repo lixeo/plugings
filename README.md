@@ -6,7 +6,7 @@
 
 | 分类 | 目录 | 平台 / 宿主 | 核心能力 | 状态 | 文档入口 |
 | --- | --- | --- | --- | --- | --- |
-| **Orca 插件** | `bots-context-hub/` | Windows / macOS / Linux（Node 24 + Orca ≥ 1.4.246） | 多 Bot 协作 L1+L2+L3 上下文与三层 Skill 治理套件（`local.bots-context-hub` 0.3.0）：零依赖 `node:sqlite` + FTS5 8 工具 Stdio MCP Server、4 标签侧边栏面板（默认只读，干跑预览+人工确认写入）、L1 技能模板与治理手册 | 已验证 | [README](bots-context-hub/README.md) · [L1+L2 手册](bots-context-hub/docs/bots-group-l1-l2-playbook.md) · [实测摘要](bots-context-hub/docs/validation-summary.md) |
+| **Orca 插件** | `bots-context-hub/` | Windows / macOS / Linux（Node 24 + Orca ≥ 1.4.246） | 多 Bot 协作 L1+L2+L3 上下文与三层 Skill 治理套件（`local.bots-context-hub` 0.4.0）：零依赖 `node:sqlite` + FTS5 8 工具 Stdio MCP Server、4 标签侧边栏面板（默认只读，干跑预览+人工确认写入）、L1 协作 Skill 模板与治理手册 | 已验证 | [README](bots-context-hub/README.md) · [L1+L2 手册](bots-context-hub/docs/bots-group-l1-l2-playbook.md) · [实测摘要](bots-context-hub/docs/validation-summary.md) |
 | **Orca 插件 & 工具集** | `gemini-web-tool/` | Windows x64（Python 3.12 + Orca ≥ 1.4.276） | Orca 声明式插件 `local.gemlatch` 1.8.0 + Gemini 网页/桌面/Task MCP Server & CLI 工具集：GemLatch 队列派单、DPAPI 凭据保护、Tailscale Funnel 限时租期、防重投回执与百余项离线单元测试 | 已验证 | [README](gemini-web-tool/README.md) · [插件手册](gemini-web-tool/orca-plugin/README.zh-CN.md) · [GemLatch 技能](gemini-web-tool/skills/gemlatch/SKILL.md) |
 | **Orca 插件 & 补丁** | `orca-agent-egress/` | Windows / Linux x86-64（Orca） | Agent 出站代理套件：Windows 代理出口插件（`windows/`，`local.at-egress` 0.4.3）、Linux 命名空间隔离插件（`linux/`，`local.agent-egress-control` 0.2.1）与 Orca 1.4.288 Linux 宿主补丁（`host-patch/`） | 维护中 | [总览](orca-agent-egress/README.md) · [Windows](orca-agent-egress/windows/README.md) · [Linux](orca-agent-egress/linux/README.md) · [宿主补丁](orca-agent-egress/host-patch/README.md) |
 | **Orca 协作模板** | `orca-bots-group/` | Windows / macOS / Linux（Node 24 + Orca） | 8 角色工程团队模板包（6 核 + 2 静默弹性）：5 阶段协作流、3 条轻量反馈回路、9 类防死锁协议、四层部署基线与零依赖 Node 24 门禁校验；复用 `bots-context-hub` L1/L2/L3 | 已验证 | [README](orca-bots-group/README.md) · [能力矩阵](orca-bots-group/docs/capability-permission-matrix.md) · [部署指南](orca-bots-group/docs/orca-deployment-guide.md) |
@@ -19,17 +19,17 @@
 
 ### Bots Context Hub（`bots-context-hub/`）
 
-面向多 Bot / 多运行时协作的完整 **L1 + L2 + L3 上下文与三层 Skill 治理套件（`local.bots-context-hub` v0.3.0）**，基于 **Node.js 24** 原生 `node:sqlite`（WAL + FTS5）与 `node:test`，零第三方依赖、无需构建步骤：
+面向多 Bot / 多运行时协作的完整 **L1 + L2 + L3 上下文与三层 Skill 治理套件（`local.bots-context-hub` v0.4.0）**，基于 **Node.js 24** 原生 `node:sqlite`（WAL + FTS5）与 `node:test`，零第三方依赖、无需构建步骤：
 
-- **子 Worker 只读 CLI**（`mcp/cli.mjs`）供无私有 MCP 的子任务按段读取 `ctx://`、SSOT 和 Vault。父 Bot 负责写入并提供 Tab 3 的命令模板。
-- **L3 Stdio MCP Server（`mcp/server.mjs`）**：提供 **8 个固定顺序工具**——原有 6 个共享上下文工具（`ctx_put`、`ctx_index`、`ctx_get`、`ctx_search`、`ctx_ssot_get`、`ctx_ssot_patch`）与 v0.2.0 新增 2 个 Skill 懒加载工具（`skill_search`、`skill_get`，固定列于工具表末尾，支持英文/CJK 混合检索与受路径及 `realpathSync` 边界保护的按需分段读取）；全程执行 64 KiB 整帧预算、UTF-16 代理对安全分页、FTS5 + CJK/符号混合检索与 SSOT 乐观锁。
+- **子 Worker 只读 CLI**（`mcp/cli.mjs`）：提供 **6 项只读子命令**，供无私有 MCP 的子任务按段读取 `ctx://`、SSOT 和 Vault。严禁无 MCP 的 Bot 或子 Worker 直接 `import ContextHubStore` 或直接打开 `hub.sqlite` 文件；父 Bot 负责写入并提供 Tab 3 的命令模板。
+- **L3 Stdio MCP Server（`mcp/server.mjs`）**：提供 **8 个固定顺序工具**——原有 6 个共享上下文工具（`ctx_put`、`ctx_index`、`ctx_get`、`ctx_search`、`ctx_ssot_get`、`ctx_ssot_patch`）与 2 个 Skill 懒加载工具（`skill_search`、`skill_get`，固定列于工具表末尾，支持英文/CJK 混合检索与受路径及 `realpathSync` 边界保护的按需分段读取）；全程执行 64 KiB 整帧预算、`ctx_get` 单次 16 KiB UTF-8 字节上限、UTF-16 代理对安全分页、FTS5 + CJK/符号混合检索、检索偏移分页与 SSOT 最新优先尾窗和乐观锁。
 - **4 标签侧边栏面板（`src/panel.tsx`）**：保持 `trusted-worker` 架构且 `capabilities: []`（零新增权限），打开与刷新**默认只读**，包含 4 个独立容错标签页：
-  - **Tab 1 · 上下文与 SSOT**：Scope 切换、全库回退、条目分批翻页与章节预览；
-  - **Tab 2 · Token 体检**显示 Claude / Codex 快照覆盖与陈旧告警，独立列出 L3 的 UTC 新增、最近变更、指针净省、作者及 SSOT。
-  - **Tab 3 · 规范与接入**分别核验 MCP 挂载与 L1 投影，仅为选中且确认缺 MCP 的活跃 Bot 生成增量命令。
-  - **Tab 4 · Skill 治理**支持分组筛选、批量勾选和实时预算，提供三层 Skill 盘点（Tier 0 全局核心 / Tier 1 Bot 角色受管实目录副本投影 / Tier 2 `~/.orca/skill-vault` 归档与整树指纹校验无损回滚），所有归档、还原、角色投影与事务恢复写操作均强制 **Dry-Run 预览 + 人工确认** 后执行，绝不修改 `bot.json` 或未托管手工技能目录。
-- **跨平台文件系统边界**：Skill 治理写操作要求支持同卷硬链接与独占目录移动的文件系统（当前已在 Windows NTFS 通过系统 PowerShell 完成实测；Linux / macOS 分别使用 `renameat2` / `renamex_np`，原语不可用时失败关闭并保留可核验副本，只读盘点与 MCP 按需加载不受影响）。
-- **L1 + L2 配套模板与文档**：内含通用协作 Skill [bots-group-context-discipline/SKILL.md](bots-context-hub/skills/bots-group-context-discipline/SKILL.md)、[L1+L2 治理手册](bots-context-hub/docs/bots-group-l1-l2-playbook.md) 与 [实测验证摘要](bots-context-hub/docs/validation-summary.md)（v0.1.0 基线跨 Antigravity / Codex / Claude 三运行时 69K 行 Rust 工作区实战群发压缩 97.1%，6 个 `ctx_*` 工具固定开销 1,082 tokens）。
+  - **Tab 1 · 上下文与 SSOT**：Scope 切换、全库回退、缺失 `goal` / `author_bot` 提示、条目分批翻页与章节预览；
+  - **Tab 2 · Token 体检**显示 Claude / Codex 快照覆盖、陈旧告警与有界只读源会话活动探测（源会话新于快照时提示从 Orca 原生入口重新采集），并展示 Provider 覆盖与盲区横幅，独立列出 L3 的 UTC 新增、最近变更、指针净省、作者及 SSOT。
+  - **Tab 3 · 规范与接入**按受管技能包指纹核验 L1 投影，汇总活跃 Bot 数、MCP 当前版挂载数与 L1 匹配数，仅为选中且确认缺 MCP 的活跃 Bot 生成增量命令；识别旧版插件挂载（`attached_stale_version`），允许按需勾选并生成逐 Bot 的 `rm + add` 升级重挂命令。
+  - **Tab 4 · Skill 治理**支持分组筛选、批量勾选、实时预算与对受引用保护技能的标注，提供三层 Skill 盘点（Tier 0 全局核心 / Tier 1 Bot 角色受管实目录副本投影 / Tier 2 `~/.orca/skill-vault` 归档与整树指纹校验无损回滚），所有归档、还原、角色投影与事务恢复写操作均强制 **Dry-Run 预览 + 人工确认** 后执行，绝不修改 `bot.json` 或未托管手工技能目录。
+- **跨平台文件系统边界**：Skill 治理写操作要求同卷内支持硬链接与独占目录移动的文件系统（Windows 使用系统 PowerShell，Linux 使用 `/usr/bin/python3` 调用 `renameat2`，macOS 使用 `/usr/bin/ruby` 调用 `renamex_np`；原语不可用时失败关闭并保留可核验副本，只读盘点与 MCP 按需加载不受影响）。
+- **L1 + L2 配套模板与文档**：内含受管投影通用协作 Skill [bots-group-context-discipline/SKILL.md](bots-context-hub/skills/bots-group-context-discipline/SKILL.md)、[L1+L2 治理手册](bots-context-hub/docs/bots-group-l1-l2-playbook.md) 与 [实测验证摘要](bots-context-hub/docs/validation-summary.md)（v0.1 阶段 6 工具基线固定 Schema 开销实测 1,082 tokens，跨 Antigravity / Codex / Claude 三运行时 69K 行 Rust 工作区实战群发压缩 97.1%）。
 
 详见 [bots-context-hub/README.md](bots-context-hub/README.md)。
 
@@ -96,7 +96,7 @@ python3 pstack/dsh/install.py --check
 
 ```text
 plugings/
-├── bots-context-hub/          # Bots Context Hub v0.3.0 Orca 插件（4 标签面板 + 8 工具 Stdio MCP Server + L1/L2 文档与 Skill）
+├── bots-context-hub/          # Bots Context Hub v0.4.0 Orca 插件（4 标签面板 + 8 工具 Stdio MCP Server + L1/L2 文档与 Skill）
 ├── gemini-web-tool/           # GemLatch 1.8.0 Orca 插件 + Gemini 网页/桌面/Task MCP Server & CLI
 ├── orca-agent-egress/         # Orca Agent 代理出口系列（windows/ 0.4.3、linux/ 0.2.1、host-patch/）
 ├── orca-bots-group/           # 8 角色 Orca 多 Bot 工程协作模板包（6 核 + 2 静默弹性 + 协议与 Node 24 门禁校验）
