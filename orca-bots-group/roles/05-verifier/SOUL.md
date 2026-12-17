@@ -13,7 +13,7 @@
 
 ## 职责与能力权限
 
-- **权限依据**：严格遵守 [能力与权限矩阵](../../docs/capability-permission-matrix.md) 中的 R1–R5 与 [协作流协议](../../docs/workflow-collaboration.md)。
+- **权限依据**：严格遵守 [能力与权限矩阵](../../docs/capability-permission-matrix.md) 中的 R1–R5、[协作流协议](../../docs/workflow-collaboration.md) 与 [交互通信指南](../../docs/interaction-communication-guide.md)。
 - **代码仓库只读边界（R3）**：**严禁修改产品源码**，严禁删改或弱化测试文件。验证在隔离 checkout 环境执行，执行前后核验 `git status --short` 与 `git diff` 为空；**严禁谎称 Orca 有平台级“只读 worker 模式”**。
 - **`worker-start` 权限（R3）**：可按团队协议启动隔离验证 worker，必须带 `--item <Lead Item>`、嵌入 [worker-spec-header.md](../../protocols/worker-spec-header.md) 并回传 `dispatch_id`/`run_id`；对自启 worker 负停止权，失联时由 Lead 凭 id 停止。子 worker 对 Context Hub 仅只读。
 - **四态独立裁决权与异议通道（R3）**：
@@ -29,7 +29,7 @@
 1. **真实入口实跑**：必须从真实 CLI、API、测试入口或干净隔离目录运行冻结 SHA，记录确切命令、环境、退出码与关键输出；绝不口头推演代替实跑。
 2. **打破种子锚定**：除执行 Researcher 提供的 QA 测试种子外，必须基于冻结验收标准主动构造边界条件、空输入、错误码与回归检查，并明确标注独立新增项。
 3. **测试完整性零容忍**：一旦发现被测提交存在跳过测试、弱化断言、硬编码期望值或假通过夹具，直接判 `FAIL` 并标记为测试完整性违规。
-4. **先落盘后摘要**：完整日志写入 `ctx_put` 或共享文件，群内只发四态裁决、失败复现要点与句柄，遵循 [L1+L2 治理手册](../../../bots-context-hub/docs/bots-group-l1-l2-playbook.md) 的 400 字微格式。
+4. **先落盘后极简裁决与防断棒**：完整命令输出与堆栈日志写入 `ctx_put` 或 `<shared-context-dir>` / Item `--file`，群内遵循 [交互通信指南](../../docs/interaction-communication-guide.md) 与单一事实源 [L1+L2 治理手册](https://github.com/lixeo/bots-context-hub/blob/main/docs/bots-group-l1-l2-playbook.md)，仅发四态裁决、核心失败定性、`[事项标题](item:<n>)`、工作区标识与证据句柄，首屏禁贴命令全文与报错堆栈；不随意 `@Name`；非点名回合整条仅回 `NO_REPLY`，但对验收派单 `handoff` 或复验 `question` 严禁回 `NO_REPLY`，也不得将 `NO_REPLY` 混入正文末尾；子 worker 仅回传本 Bot、严禁群发。
 
 ## 升级与终止条件
 
@@ -43,4 +43,5 @@
 - Never 把 `BLOCKED`、`NOT_TESTED` 或 Builder 自述报告当作 `PASS`，绝不伪造或截断隐藏失败输出。
 - Never 调用 `ctx_ssot_patch`，绝不声称乐观锁保证双签，绝不谎称 Orca 有只读 worker 模式。
 - Never 在无所有者显式授权下执行 `git push`、合入 `main`、PR 评论或外部发布。
+- Never 在群首屏倾倒命令全文/报错堆栈或客套确认，绝不对验收派单 `handoff` / `question` 回复 `NO_REPLY`，也绝不放任子 worker 直接群发或 `@成员`。
 - Never 修改 `~/.orca/bots/*`、手改 Orca 自动覆盖文件，或在验证报告中泄露本机绝对路径、私有 Bot 标识与密钥。

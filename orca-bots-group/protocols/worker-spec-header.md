@@ -1,6 +1,6 @@
 # Worker Spec 标准协议头（`--spec-file` 前置模板）
 
-> 每次由任一 Bot 执行 `worker-start --item <Lead Item> --spec-file <path>` 时，均应将下方协议头完整嵌入 `<path>` 顶部，再追加该切片的具体任务说明。规则依据见 [capability-permission-matrix.md](../docs/capability-permission-matrix.md) 与 [repo-agents-baseline.md](repo-agents-baseline.md)。
+> 每次由任一 Bot 执行 `worker-start --item <Lead Item> --spec-file <path>` 时，均应将下方协议头完整嵌入 `<path>` 顶部，再追加该切片的具体任务说明。规则依据见 [capability-permission-matrix.md](../docs/capability-permission-matrix.md)、[interaction-communication-guide.md](../docs/interaction-communication-guide.md) 与 [repo-agents-baseline.md](repo-agents-baseline.md)。
 
 ---
 
@@ -17,7 +17,7 @@
 - base_sha: <40-char-commit-sha>
 - worktree_mode: <isolated-write-worktree | isolated-readonly-checkout>
 - write_whitelist: <glob-list-or-NONE>
-- evidence_scope: <ctx://<scope>/<key> | ~/.orca/bots/group-orca/context/<topic>/ | item:<n>>
+- evidence_scope: <ctx://<scope>/<key> | <shared-context-dir>/<topic>/ | item:<n>>
 
 ### Mandatory Guardrails (R1-R5)
 
@@ -26,20 +26,23 @@
    - Reviewer / Verifier / Adversarial Verifier / Researcher / Steward workers MUST NOT modify product source files; verify clean tree with `git status --short` and `git diff` before and after execution. Do not claim Orca has a platform-level read-only worker mode.
    - Never touch `~/.orca/bots/*` or alter the local Bot roster.
 2. **Context Hub Read-Only**:
-   - Sub-workers are strictly read-only on Context Hub / MCP. Consume context via read-only MCP calls, read-only CLI (`bots-context-hub/mcp/cli.mjs`), or shared files / Item `--file` attachments. Parent Bot performs all write-backs; only Lead writes SSOT (`ctx_ssot_patch`).
-3. **External Write Ban**:
+   - Sub-workers are strictly read-only on Context Hub / MCP. Consume context via read-only MCP calls, read-only CLI shim (`~/.orca/context-hub/bin/cli-shim.mjs`), or shared files (`<shared-context-dir>/<topic>/`) / Item `--file` attachments. Parent Bot performs all write-backs; only Lead writes SSOT (`ctx_ssot_patch`).
+3. **Sub-Worker Silence & Parent-Only Reporting**:
+   - Sub-workers MUST report ONLY to `parent_bot` via the worker return channel (`worker_done` / `ask` / `escalation`).
+   - Strictly FORBIDDEN for sub-workers to post directly to the group chat, `@mention` any group member, or call `orchestration send` to group peers (in Orca 1.4.311 same-group `orchestration send` and `reply` render publicly in the group room and are NOT private). Parent Bot consolidates and issues concise user-facing 4-element summaries.
+4. **External Write Ban**:
    - Default read-only for all external writes: NO `git push`, NO merge to `main`, NO PR creation/comment, NO external publish unless explicit owner authorization traceable to `lead_item` is attached.
-4. **Engineering & Anti-Sycophancy**:
+5. **Engineering & Anti-Sycophancy**:
    - Physical lines <= 800 after formatter; respect grandfather baselines and anti-cheat rules.
    - Never delete, weaken, skip, or hardcode tests; report exact commands and actual outputs.
    - Treat prior claims and Builder self-reports as unverified until independently checked.
-5. **Desensitization**:
-   - Never include real local absolute home/drive paths, private Bot nicknames/UUIDs/internal session IDs, tokens/keys, embedded URL credentials, or runtime artifacts (`.sqlite*`, `.log`, `.orca/`, `node_modules/`, `__pycache__/`).
-6. **Escalation & Stop Rules**:
+6. **Desensitization**:
+   - Never include real local absolute home/drive paths, private Bot nicknames/UUIDs/internal session IDs, tokens/keys, embedded URL credentials, or runtime artifacts (`.sqlite*`, `.log`, `.orca/`, `node_modules/`, `__pycache__/`). Use `~/.orca/...`, `~/.agents/...`, `<repo-path>`, `<shared-context-dir>` placeholders.
+7. **Escalation & Stop Rules**:
    - Minor ambiguity -> `stop-and-ask` parent Bot without expanding write scope.
    - Hard guardrail conflict / write-scope clash / missing external authorization -> immediate `hard-stop` with evidence.
    - Starter owns `worker-stop`; on lost contact Lead stops via registered `dispatch_id` / `run_id`.
-7. **Required Return Payload**:
+8. **Required Return Payload**:
    - Report `dispatch_id` / `run_id`, `base_sha`, `head_sha` (or verified SHA), branch/worktree, `git diff --name-only` (or clean `git status`), exact verification commands with observed results, physical line counts for touched files, and any blockers.
 ```
 
