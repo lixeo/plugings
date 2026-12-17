@@ -1,6 +1,6 @@
-# Orca Bots Group v2
+# Orca Bots Group v2.1
 
-面向 Orca 多 Bot 协作的 8 角色工程团队模板包（6 个核心角色 + 2 个静默弹性角色），覆盖需求双签、隔离施工、双盲审验、整仓门禁与轻量反馈回路。
+面向 Orca 多 Bot 协作的 8 角色工程团队模板包（6 个核心角色 + 2 个静默弹性角色），覆盖需求双签、隔离施工、双盲审验、整仓门禁、低噪群内交互协议与轻量反馈回路。
 
 > **通用模板与只读声明**：本目录是公开仓库中的通用模板包，不含任何本机路径、私有 Bot 标识或运行态数据。阅读、校验本目录不会改动本机既有 Bot 名单；向本机 `~/.orca/bots/<bot-name>/` 落盘部署前，必须先经所有者确认。
 
@@ -8,7 +8,7 @@
 
 ## 8 角色团队总览（6 核 + 2 静默弹性）
 
-8 人是**按切片按需激活的编制预算**，不是全员同时开工。常规单模块切片只激活所需核心岗位，其余岗位保持待命。Orca 原生群聊人数上限为 **32 人**，本模板保留充足余量，同时将弹性 2 岗在建群时即纳入成员列表并保持静默，避免任务中途变更群成员引发 group revision 变动。
+8 人是**按切片按需激活的编制预算**，不是全员同时开工。常规单模块切片只激活所需核心岗位，其余岗位保持静默（非目标接收方整条仅回 `NO_REPLY`，且严禁对 `question`/`handoff` 回 `NO_REPLY`）。Orca 原生群聊人数上限为 **32 人**，本模板保留充足余量，同时将弹性 2 岗在建群时即纳入成员列表并保持静默，避免任务中途变更群成员引发 group revision 变动。完整面向用户四要素与 Bot 间交互协议见 [docs/interaction-communication-guide.md](docs/interaction-communication-guide.md)。
 
 | 编号 | 角色目录 | 岗位类型 | 激活方式 | 核心职责 | SOUL 入口 |
 | --- | --- | --- | --- | --- | --- |
@@ -58,23 +58,23 @@ flowchart TD
 
 ---
 
-## 与 `bots-context-hub/` 的边界与无 MCP 回退
+## 与 `bots-context-hub` 的零漂移边界与无 MCP 回退
 
-本模板包负责**角色分工、权限边界、协作流程与门禁脚本**，直接复用仓库中既有 `bots-context-hub/` 的 **400 字群内微格式** 与 **L1 / L2 / L3 上下文治理规范**：
+本模板包与已外迁至独立仓库的 [lixeo/bots-context-hub](https://github.com/lixeo/bots-context-hub) 采取**零漂移分层**：本包负责 **8 角色分工、权限边界、协作流程、面向用户四要素表达、Bot 间交互协议与门禁脚本**；面向用户的字数硬预算与 L1 四项发送闸门及 L1 / L2 / L3 上下文治理规范只由 `bots-context-hub` 单一事实源定义：
 
-- L1 + L2 治理手册：[bots-group-l1-l2-playbook.md](../bots-context-hub/docs/bots-group-l1-l2-playbook.md)
-- L1 群聊上下文纪律技能：[bots-group-context-discipline/SKILL.md](../bots-context-hub/skills/bots-group-context-discipline/SKILL.md)
-- L3 MCP 插件与只读 CLI 说明：[bots-context-hub/README.md](../bots-context-hub/README.md)
+- L1 + L2 治理手册：[bots-group-l1-l2-playbook.md](https://github.com/lixeo/bots-context-hub/blob/main/docs/bots-group-l1-l2-playbook.md)
+- L1 群聊上下文纪律技能：[bots-group-context-discipline/SKILL.md](https://github.com/lixeo/bots-context-hub/blob/main/skills/bots-group-context-discipline/SKILL.md)
+- 独立仓库与插件安装入口：[lixeo/bots-context-hub](https://github.com/lixeo/bots-context-hub)
 
-为了防止规范漂移，本目录**不复制** `bots-context-hub/` 中的 400 字微格式或 L1–L3 治理正文，也不在 `skills/` 下建立第二份重复的上下文纪律文本；团队公共技能 [skills/orca-bots-group-protocol/SKILL.md](skills/orca-bots-group-protocol/SKILL.md) 仅声明衔接关系与链接。
+为了防止跨仓规范漂移，本目录**不复制** `bots-context-hub` 中的字数预算正文或第二份上下文纪律文本；群内交互细则与 Orca 1.4.311 宿主边界见 [docs/interaction-communication-guide.md](docs/interaction-communication-guide.md)，团队公共技能 [skills/orca-bots-group-protocol/SKILL.md](skills/orca-bots-group-protocol/SKILL.md) 仅声明衔接关系与 canonical 链接。
 
 ### 无 Context Hub MCP 时的回退通道
 
 当目标环境未挂载 `bots-context-hub` MCP 时，按以下方式无损回退：
 
-1. **共享文件目录**：将长篇证据、评审报告与验证日志落盘至共享上下文目录（例如 `~/.orca/bots/group-orca/context/<topic>/<file>.md`），群内仅发结论摘要、文件路径与章节标题。
-2. **Item 附件**：通过 Orca Item 的 `--file` 附件挂载结构化证据文件，并在 Slice Packet 中引用对应 `item:<n>` 与 SHA-256 哈希。
-3. **只读 CLI 按段读取（可选）**：若本机已安装 `bots-context-hub` 插件但子 worker 无私有 MCP，可使用 [bots-context-hub/mcp/cli.mjs](../bots-context-hub/mcp/cli.mjs) 在 Node 24 下按段只读拉取 `ctx://` 与 SSOT，父 Bot 统一负责写回。
+1. **共享文件目录**：将长篇证据、评审报告与验证日志落盘至共享上下文目录（`<shared-context-dir>/<topic>/<file>.md`），群内仅发四要素结论摘要、路径占位与章节标题。
+2. **Item 附件**：通过 Orca Item 的 `--file` 附件挂载结构化证据文件，并在 Slice Packet 中引用对应 `[事项标题](item:<n>)` 与 SHA-256 哈希。
+3. **只读 CLI Shim 按段读取（可选）**：若本机已安装 `lixeo.bots-context-hub` 插件但子 worker 无私有 MCP，可使用稳定 Shim `~/.orca/context-hub/bin/cli-shim.mjs` 在 Node 24 下按段只读拉取 `ctx://` 与 SSOT，父 Bot 统一负责写回。
 
 ---
 
@@ -84,16 +84,17 @@ flowchart TD
 orca-bots-group/
 ├── README.md                                  # 本总览文档
 ├── docs/
-│   ├── capability-permission-matrix.md        # 8 角色 x 6 维能力权限矩阵、RACI 与 R1-R5 硬规则
+│   ├── capability-permission-matrix.md        # 8 角色 x 7 维能力权限矩阵、RACI 与 R1-R5 硬规则
+│   ├── interaction-communication-guide.md     # 群内四要素、首屏禁发、3 条可达路径与 Orca 1.4.311 边界
 │   ├── workflow-collaboration.md              # Slice Packet、5 阶段协作流、9 类防死锁与 Lead 离线规则
 │   └── orca-deployment-guide.md               # Orca 四层落点、群配置、受管副本哈希校验与部署清单
 ├── protocols/
 │   ├── repo-agents-baseline.md                # 可复制到目标仓库根 AGENTS.md 的工程与反迎合基线
 │   ├── worker-spec-header.md                  # 嵌入所有 worker --spec-file 的标准协议头
-│   └── slice-packet-templates.md              # 7 个 Slice Packet 结构化区块模板
+│   └── slice-packet-templates.md              # 8 个 Slice Packet 结构化区块模板（含 public_summary）
 ├── skills/
 │   └── orca-bots-group-protocol/
-│       └── SKILL.md                           # 全组 8 Bot 同步副本技能（version 2.0.0）
+│       └── SKILL.md                           # 全组 8 Bot 同步副本技能（version 2.1.0）
 ├── roles/
 │   ├── 01-lead/SOUL.md
 │   ├── 02-researcher/SOUL.md
@@ -104,8 +105,8 @@ orca-bots-group/
 │   ├── 07-builder-2/SOUL.md
 │   └── 08-adversarial-verifier/SOUL.md
 └── scripts/
-    ├── check-group-config.mjs                 # 零依赖 Node 24 结构、行数、链接与脱敏门禁脚本
-    └── check-group-config.test.mjs            # Node 24 原生单元测试（覆盖正反夹具）
+    ├── check-group-config.mjs                 # 零依赖 Node 24 结构、行数、链接、脱敏与旧口径回流门禁
+    └── check-group-config.test.mjs            # Node 24 原生单元测试（覆盖正反夹具与整仓集成用例）
 ```
 
 ---

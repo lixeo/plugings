@@ -1,6 +1,6 @@
 # 5 阶段端到端协作流与防死锁协议
 
-本文档定义 `orca-bots-group` 的单主干 Slice Packet 机制、Phase 1–5 端到端协作流、9 类跨角色防死锁协议以及 Lead 单点不可用规则。角色权限细则见 [capability-permission-matrix.md](capability-permission-matrix.md)，区块字段模板见 [slice-packet-templates.md](../protocols/slice-packet-templates.md)。
+本文档定义 `orca-bots-group` 的单主干 Slice Packet 机制、Phase 1–5 端到端协作流、9 类跨角色防死锁协议以及 Lead 单点不可用规则。角色权限细则见 [capability-permission-matrix.md](capability-permission-matrix.md)，群内四要素表达与 Orca 1.4.311 通信边界见 [interaction-communication-guide.md](interaction-communication-guide.md)，区块字段模板见 [slice-packet-templates.md](../protocols/slice-packet-templates.md)。
 
 ---
 
@@ -8,11 +8,11 @@
 
 每个任务切片只建立**唯一一条主干上下文**，杜绝多处复制和群聊考古：
 
-- **1 个 Lead Item**：由 Lead 创建并维护的常规所有者任务单，所有 `worker-start` 必须绑定 `--item <Lead Item>`。
+- **1 个 Lead Item**：由 Lead 创建并维护的常规所有者任务单（群内一律用原生可点击 `[事项标题](item:<n>)` 引用，裸文本 `item:<n>` 不会自动变链接），所有 `worker-start` 必须绑定 `--item <Lead Item>`。
 - **1 个 plan scope**：在 Context Hub 中对应单一 scope 的 SSOT（由 Lead 独占写入，按 R1 执行）；无 MCP 时对应单一共享目录中的 `ssot.md`。
-- **1 个证据目录**：同 scope 下的版本化 `ctx_put` 证据句柄集合（或共享回退目录 `~/.orca/bots/group-orca/context/<topic>/` + Item `--file` 附件）。
+- **1 个证据目录**：同 scope 下的版本化 `ctx_put` 证据句柄集合（`ctx://<scope>/<key>` 仅 Context Hub 检索键，宿主不可点击；无 MCP 时回退 `<shared-context-dir>/<topic>/` + Item `--file` 附件）。
 
-所有角色只在这一条 Slice Packet 上追加对应类型的结构化区块（共 7 种：`plan_freeze`、`builder_delivery`、`review_verdict`、`verify_verdict`、`adversarial_verdict`、`steward_gate`、`slice_retro_feedback`），不另起并行文档或新群线程。
+所有角色只在这一条 Slice Packet 上追加对应类型的结构化区块（7 种内部交付/裁决区块：`plan_freeze`、`builder_delivery`、`review_verdict`、`verify_verdict`、`adversarial_verdict`、`steward_gate`、`slice_retro_feedback`，外加面向用户群屏同步的 `public_summary`），不另起并行文档或新群线程。
 
 ---
 
@@ -27,6 +27,7 @@
    - 明确声明：种子只是风险假设，不是唯一验收或审查范围；下游产出裁决时必须区分**“采用种子”**与**“独立新增发现”**。
 3. **双签冻结 `plan_version`（按 R1）**：Lead 在 SSOT 中通过 `add_*` 引用 Researcher 的不可覆盖证据句柄与哈希，生成 `plan_freeze` 区块并冻结 `plan_version`（如 `v2.0-r1`）。严禁声称乐观锁保证双签。
 4. **Repo Steward 预审门禁条件（按需触发）**：当切片涉及**架构变更、公共接口、依赖调整、schema、数据迁移、CI 门禁、引入新依赖、或 800 行例外申请**之一时，触发 Steward 预审并落盘 `steward_gate` 区块。Steward 仅对硬不变量阻断，**不是第三通用签字**，不干预常规业务实现细节。
+5. **Phase 1 交接信封**：Lead 与 Researcher / Steward 的计划讨论与双签均围绕 `[事项标题](item:<n>)` 与版本化证据句柄收敛，收到核实提问或双签请求严禁回 `NO_REPLY`；方案冻结后由 Lead 按 `public_summary` 四要素向用户发出简明同步。
 
 ### Phase 2：切片实现与契约联动
 
@@ -43,6 +44,7 @@
    2. 在 Slice Packet 记录**接管审计说明**（停写时间、原 SHA、阻塞根因、移交范围）；
    3. 激活 Builder-2 在干净隔离 worktree 续做或重写；
    4. 接管后产出的**新 SHA 必须全量复审与全量复验**，不得复用原 SHA 的部分通过结论。
+5. **Phase 2 交接信封与子 Worker 静默**：Lead 派单携带 `plan_version`、`[事项标题](item:<n>)`、`base_sha` 与写域白名单；Builder 仅在群内回传极简交付/阻塞信封（含工作区标识与证据句柄，首屏禁贴改行明细、文件清单、diff 与命令全文）；所有施工子 worker 仅回传父 Bot，严禁直接群发、`@成员` 或调用 `orchestration send`。
 
 ### Phase 3：并行双盲把关
 
@@ -58,6 +60,7 @@
    - 高危里程碑（权限/安全边界、并发状态机、持久化迁移、公开仓库脱敏发布、门禁脚本变更）；
    - Reviewer 与 Verifier 裁决出现分歧（如审过验挂或验过审挂）。
    - Adversarial Verifier 专注**负面路径、并发竞争、防作弊检查与失败注入**，输出 `adversarial_verdict`，**绝不重复** 5 号 Verifier 的常规功能验收。
+5. **Phase 3 交接信封**：审验双盲派单与裁决回传仅携带冻结 SHA、标准裁决枚举、阻塞定性与 `[事项标题](item:<n>)`/证据指针，长篇评审与报错堆栈一律落盘；收到审验派单或复核追问严禁回 `NO_REPLY`，子 worker 严禁群发。
 
 ### Phase 4：整仓门禁与规范合入
 
@@ -66,6 +69,7 @@
    - **高影响切片 / 发布 / 合入 `main`**：必须走独立特性分支 + PR + Steward 整仓门禁终检（`steward_gate`）+ 所有者显式授权合入。
 2. **分支保护诚实声明**：若目标仓库的 `main` 分支未在托管平台开启服务端分支保护与必需检查，则“独立分支 + PR + 门禁终检 + 所有者授权”属于**团队强约定协议**，不得宣称由平台强制拦截。
 3. **门禁验证硬要求**：每次 Phase 4 终检均基于最终冻结 SHA 执行，禁止在签发裁决后再静默追加未审查提交。
+4. **Phase 4 交接信封**：Steward 仅输出 `PASS`/`BLOCK` 裁决、硬不变量摘要与证据句柄；需要所有者授权合入或发布时，由 Lead 统一以四要素模板配合 `[事项标题](item:<n>)` 卡片发出。
 
 ### Phase 5：3 条轻量反馈回路
 
@@ -74,6 +78,7 @@
 1. **缺陷 -> 门禁**：逃逸或反复出现的缺陷，转化为自动化检查规则或回归单测需求，交 Repo Steward 立项验收。
 2. **踩坑 -> 调研清单**：环境陷阱、宿主差异或 API 隐蔽行为，补入 Researcher 的预调研核对清单。
 3. **旧债 -> Backlog**：本次按最小改动原则暂未重构的技术债或 grandfather 超行文件，登记至 Backlog 供后续排期。
+4. **Phase 5 收尾表达**：收尾登记直接追加至 Slice Packet 证据，由 Lead 以四要素向用户发出终态同步，其余成员无需客套确认、直接静默 `NO_REPLY`（弹性 2 岗同步恢复静默）。
 
 ---
 
@@ -121,11 +126,14 @@
 
 ### 6. 群内回合链与刷屏
 
-- **冲突场景**：多 Bot 在群聊中互相客套确认、反复刷屏、全员广播或另起脱锚会话，引发上下文雪崩。
-- **触发条件**：单条群消息超 400 字贴长文、触发 `all` 广播、无意义回复链延续、跨成员滥用 peer request 或使用 `--chat new`。
+- **冲突场景**：多 Bot 在群聊中互相客套确认、首屏倾倒改行明细/文件清单/报错堆栈/diff、随意 `@Name` 误唤醒、把同群 `orchestration send`/`reply` 当私密通道、子 worker 越级群发，或误用 `NO_REPLY` 导致交接断棒。
+- **触发条件**：违反 `bots-context-hub` L1 发送闸门、首屏出现禁发清单内容、触发 `all` 广播或无故 `@Name`、子 worker 直接群发、把 `NO_REPLY` 当已读回执或混在正文末尾、跨成员滥用 peer request 或使用 `--chat new`。
 - **裁决人**：Lead（执行群聊路由收敛与叫停）。
-- **硬规则**：遵守 [bots-context-hub](../../bots-context-hub/docs/bots-group-l1-l2-playbook.md) 的 400 字微格式，长文先落盘发句柄；禁止无意义确认、重复广播与 `all` 唤醒；peer request 仅限当前成员并锚定原始 owner 指令，严禁 `--chat new`；`status` 不唤醒；常规所有者 Item / `needs-you` 仅 Lead 维护（保留有证据 `dissent item` 例外）。
-- **升级路径**：Lead 立即叫停刷屏并要求改发句柄摘要，必要时凭 id 执行 `worker-stop` 止损；若群配置异常持续触发广播，上报所有者修正群配置。
+- **硬规则**：
+  - 字数硬预算与 L1 四项发送闸门直接复用单一事实源 [bots-group-l1-l2-playbook.md](https://github.com/lixeo/bots-context-hub/blob/main/docs/bots-group-l1-l2-playbook.md) 与 [bots-group-context-discipline/SKILL.md](https://github.com/lixeo/bots-context-hub/blob/main/skills/bots-group-context-discipline/SKILL.md)（不跨仓复制正文）；面向用户同步严格遵守 [interaction-communication-guide.md](interaction-communication-guide.md) 的四要素模板与首屏禁发清单，长文先落盘再发 `[事项标题](item:<n>)`、执行 Bot/工作区标识与证据句柄。
+  - **Orca 1.4.311 真实边界**：无群消息折叠/隐藏 API；同群 `orchestration send` 与 `reply` 直接渲染在群房间、不是私密通道；`@Name` 是强制唤醒动作，非交棒/提问严禁随意写；纯静默必须整条仅输出 `NO_REPLY`（绝不是已读回执，对 `question`/`handoff` 严禁回 `NO_REPLY`，也不得混在正文末尾）；子 worker 仅回传父 Bot，严禁直接群发、`@成员` 或调用 `orchestration send`。
+  - peer request 仅限当前成员并锚定原始 owner 指令，严禁 `--chat new`；`status` / `task-update` 不唤醒；常规所有者 Item / `needs-you` 仅 Lead 维护（保留有证据 `dissent item` 例外）。
+- **升级路径**：Lead 立即叫停刷屏并要求改发四要素摘要与句柄，必要时凭 id 执行 `worker-stop` 止损；若群配置异常持续触发广播，上报所有者修正群配置。
 
 ### 7. 环境/模型不可用
 

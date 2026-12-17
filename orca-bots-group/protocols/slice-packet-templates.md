@@ -1,6 +1,6 @@
 # Slice Packet 结构化区块模板
 
-全组所有角色围绕同一 Slice Packet（1 个 Lead Item + 1 个 plan scope + 1 个证据目录）顺序追加以下 7 种标准结构化区块，不再另起散落文档或并行群线程。阶段触发时机与防死锁规则见 [workflow-collaboration.md](../docs/workflow-collaboration.md)，权限边界见 [capability-permission-matrix.md](../docs/capability-permission-matrix.md)。
+全组所有角色围绕同一 Slice Packet（1 个 Lead Item + 1 个 plan scope + 1 个证据目录）顺序追加以下 7 种内部结构化区块，并在面向用户同步时使用第 8 节 `public_summary` 四要素模板，不再另起散落文档或并行群线程。阶段触发时机与防死锁规则见 [workflow-collaboration.md](../docs/workflow-collaboration.md)，权限边界见 [capability-permission-matrix.md](../docs/capability-permission-matrix.md)，群屏表达与 Orca 1.4.311 边界见 [interaction-communication-guide.md](../docs/interaction-communication-guide.md)。
 
 ---
 
@@ -21,7 +21,7 @@ solution_summary: <简明方案摘要与切片边界>
 dual_sign:
   lead: <01-lead>
   researcher: <02-researcher>
-  researcher_evidence_handle: <ctx://<scope>/<key>-vN | ~/.orca/bots/group-orca/context/<topic>/<file>.md | item:<n>>
+  researcher_evidence_handle: <ctx://<scope>/<key>-vN | <shared-context-dir>/<topic>/<file>.md | item:<n>>
   researcher_evidence_sha256: <64-hex-sha256>
 counterexample_risks:
   - <反例风险与失败边界 1>
@@ -198,4 +198,37 @@ open_items:
 | defect->gate | item:<n> / <sha-short> / review_verdict | <具体缺陷或逃逸原因> | <目标检查脚本或单测> | <Lead 结论与后续项> |
 | pitfall->research | item:<n> / <sha-short> / verify_verdict | <环境陷阱或隐藏行为> | <Researcher 调研清单> | <Lead 结论> |
 | debt->backlog | item:<n> / <sha-short> / steward_gate | <暂缓重构的旧债或 grandfather 文件> | <Backlog 条目> | <Lead 结论> |
+```
+
+---
+
+## 8. `public_summary`（面向用户群屏四要素摘要区块）
+
+常规面向用户的阶段交付、阻塞上报与决策同步统一由 01 Lead 发出（仅硬红线被压制时独立角色走有证据 `dissent item` 例外）。遵循 [interaction-communication-guide.md](../docs/interaction-communication-guide.md) 的首屏禁发清单，先落盘细节再发四要素：
+
+```yaml
+block_type: public_summary
+plan_version: <vX.Y-rN>
+item_link: "[<事项标题>](item:<n>)" # 必须写成原生可点击 Markdown 链接，勿仅写裸文本 item:<n>
+what_done: <一句话交付结果与关键影响，不列文件/行号清单或 diff>
+verdict_or_blocker: <独立裁决枚举（如 approve + PASS / BLOCK）或风险与阻塞定性>
+next_step: <下一棒由谁推进什么；非立即唤醒勿写 @Name>
+needs_decision: <待所有者拍板项与推荐选项（附 item_link 卡片）；无则写 none>
+detail_paths:
+  item_entry: "[<事项标题>](item:<n>)"
+  executor_bot: <01-lead | 02-researcher | 03-builder-1 | 04-reviewer | 05-verifier | 06-repo-steward | 07-builder-2 | 08-adversarial-verifier>
+  workspace_label: <branch-or-worktree-placeholder> # Orca 1.4.311 无原生 workspace:// 深链，严禁写本机绝对路径
+  evidence_handle: <ctx://<scope>/<key>> # Context Hub 检索键，宿主不可点击
+  fallback_handle: <<shared-context-dir>/<topic>/<file>.md | item:<n> --file | N/A>
+```
+
+群内渲染参考格式：
+
+```markdown
+- **完成了什么**：<what_done>
+- **结论或阻塞**：<verdict_or_blocker>
+- **下一步计划**：<next_step>
+- **需要你决策**：<needs_decision>
+
+详情：`[<事项标题>](item:<n>)` · 执行：`<executor_bot>`（`<workspace_label>`）· 证据：`<evidence_handle | fallback_handle>`
 ```

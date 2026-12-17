@@ -51,6 +51,34 @@ const LEAK_RULES = Object.freeze([
   ['leak-slack-token', 'Slack token prefix', /(?<![A-Za-z0-9_-])xox[baprs]-[A-Za-z0-9-]{8,}/],
 ]);
 
+const LEGACY_RULES = Object.freeze([
+  [
+    'legacy-reference',
+    'legacy relative path to migrated context hub (use canonical GitHub URL)',
+    new RegExp('(?:\\.\\.[\\\\/])+' + 'bots-context' + '-hub(?![A-Za-z0-9_-])', 'i'),
+  ],
+  [
+    'legacy-reference',
+    'legacy migrated context hub subpath or old CLI path (use canonical URL or cli-shim.mjs)',
+    new RegExp('(?<!\\.\\.[\\\\/])(?<!github\\.com\\/lixeo\\/)' + 'bots-context' + '-hub[\\\\/](?:docs|skills|mcp)[\\\\/]', 'i'),
+  ],
+  [
+    'legacy-reference',
+    'legacy group context placeholder (use <shared-context-dir>)',
+    new RegExp('\\bgroup-' + 'orca\\b', 'i'),
+  ],
+  [
+    'legacy-wording',
+    'legacy word-budget wording (cite bots-context-hub L1 canonical URL instead)',
+    new RegExp('(?<!\\d)400' + '\\s*字'),
+  ],
+  [
+    'legacy-wording',
+    'legacy micro-format wording (cite bots-context-hub L1 canonical URL instead)',
+    new RegExp('微' + '格式'),
+  ],
+]);
+
 function addViolation(violations, rule, file, message, line = null) {
   violations.push({ rule, file, line, message });
 }
@@ -295,6 +323,19 @@ function scanBuiltinLeaks(filePath, text, violations) {
   }
 }
 
+function scanLegacyRegressions(filePath, text, violations) {
+  const lines = text.split(/\r?\n/);
+  for (let i = 0; i < lines.length; i += 1) {
+    const lineText = lines[i];
+    const lineNo = i + 1;
+    for (const [rule, label, regex] of LEGACY_RULES) {
+      if (regex.test(lineText)) {
+        addViolation(violations, rule, filePath, `Disallowed ${label} detected`, lineNo);
+      }
+    }
+  }
+}
+
 function scanDenyTerms(filePath, text, denyTerms, violations) {
   if (denyTerms.length === 0) return;
   const lines = text.split(/\r?\n/);
@@ -452,6 +493,7 @@ function walkManagedTree(rootDir, repoRoot, currentDir, denyTerms, checkedFiles,
     const relPosix = path.relative(rootDir, fullPath).split(path.sep).join('/');
     if (!SELF_EXCLUDED_REL_PATHS.has(relPosix)) {
       scanBuiltinLeaks(fullPath, text, violations);
+      scanLegacyRegressions(fullPath, text, violations);
     }
     scanDenyTerms(fullPath, text, denyTerms, violations);
   }
@@ -488,18 +530,18 @@ function checkRootReadme(rootDir, repoRoot, readmePath, denyTerms, checkedFiles,
       continue;
     }
     const { resolved } = linkCheck;
+    if (!fs.existsSync(resolved)) {
+      addViolation(
+        violations,
+        'broken-link',
+        readmePath,
+        `Broken relative Markdown link in root README: ${link.target}`,
+        link.line,
+      );
+      continue;
+    }
     if (resolved === rootDir || resolved.startsWith(rootPrefix)) {
-      if (fs.existsSync(resolved)) {
-        hasValidIndexLink = true;
-      } else {
-        addViolation(
-          violations,
-          'broken-link',
-          readmePath,
-          `Broken README link into group package: ${link.target}`,
-          link.line,
-        );
-      }
+      hasValidIndexLink = true;
     }
   }
 
@@ -513,6 +555,7 @@ function checkRootReadme(rootDir, repoRoot, readmePath, denyTerms, checkedFiles,
   }
 
   scanBuiltinLeaks(readmePath, text, violations);
+  scanLegacyRegressions(readmePath, text, violations);
   scanDenyTerms(readmePath, text, denyTerms, violations);
 }
 

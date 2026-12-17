@@ -1,21 +1,21 @@
 # 8 角色能力与权限矩阵
 
-本文档定义 `orca-bots-group` 全组 8 个角色在 6 个维度上的职责与权限边界、RACI 分工以及全组必须遵守的 R1–R5 硬规则。流程与防死锁细则见 [workflow-collaboration.md](workflow-collaboration.md)，部署落点见 [orca-deployment-guide.md](orca-deployment-guide.md)。
+本文档定义 `orca-bots-group` 全组 8 个角色在 7 个维度上的职责与权限边界、RACI 分工以及全组必须遵守的 R1–R5 硬规则。流程与防死锁细则见 [workflow-collaboration.md](workflow-collaboration.md)，群内四要素表达与 Orca 1.4.311 通信边界见 [interaction-communication-guide.md](interaction-communication-guide.md)，部署落点见 [orca-deployment-guide.md](orca-deployment-guide.md)。
 
 ---
 
-## 1. 8 角色 x 6 维能力与权限全景矩阵
+## 1. 8 角色 x 7 维能力与权限全景矩阵
 
-| 角色 | 1. 核心职责与上下游联动 | 2. 代码仓库权限 | 3. Orca 编排 / `worker-start` 权限 | 4. Item 与外部写权限 | 5. Context Hub / 证据权限 | 6. 独立裁决权与升级通道 |
-| --- | --- | --- | --- | --- | --- | --- |
-| **01 Lead**（核心） | 接收所有者意图，统筹切片范围与优先级；下游驱动 Researcher、Builder、Reviewer、Verifier、Steward，汇总回流与交付 | 只读核验；不写业务代码，不自审自验 | 仅限只读调研或非业务辅助 worker；**禁启业务施工或功能验证 worker**；可凭 `dispatch_id`/`run_id` 对失联 worker 执行 `worker-stop` | 唯一维护面向所有者的常规 Item 与 `needs-you`；外部写默认只读，需所有者显式授权 | **独占 `ctx_ssot_patch`** 写入 SSOT；读全库证据，仅用 `add_*` 引用他人 `ctx_put` 句柄与哈希 | 裁决优先级与范围取舍；无权覆盖 Reviewer/Verifier/Steward 的硬阻断，分歧升级所有者 |
-| **02 Researcher**（核心） | 查证代码、外部文档与历史事实；输出方案依据、反例风险、QA 测试种子与 Reviewer 关注点；支撑 Lead 双签与后续排障 | 只读；不修改仓库文件 | 可启只读调研或查证 worker（隔离 checkout，不改源码） | 不维护常规所有者 Item；发现 Lead 压制阻断时可提有证据 `dissent item`；禁外部写 | 用 `ctx_put` 写**版本化不可覆盖**证据文档；**严禁调用 `ctx_ssot_patch`** | 保留证据异议权与双签拒绝权；证据未补齐可阻断冻结，升级所有者 |
-| **03 Builder-1**（核心） | 主施工实现；消费冻结 `plan_version` 与契约，在独占 worktree 实现、自测并交付冻结 SHA；承接门禁脚本维护切片 | 仅写自己独占隔离 worktree 内白名单路径；禁写 `main` 与他人 worktree | 启独占 worktree 施工 worker；对自启 worker 负停止责任 | 不维护常规所有者 Item；禁擅自 push/merge/PR/发布 | 用 `ctx_put` 提交 `builder_delivery` 与测试证据；禁写 SSOT；子 worker Context Hub 只读 | 无自审、自批、自合入权；遇规格矛盾或红线冲突走 `stop-and-ask` 或 `hard-stop` 升级 Lead |
-| **04 Reviewer**（核心） | 独立审查冻结 SHA 与 diff；区分采纳种子与独立新增发现；给 Builder 返工清单或给 Phase 4 放行信号 | 只读；严禁修改产品源码，依赖隔离 checkout + `git status`/diff 核验 | 可启只读检查 worker；对自启 worker 负停止责任 | 不维护常规所有者 Item；保留有证据 `dissent item` 例外；禁外部写 | 用 `ctx_put` 写 `review_verdict` 证据；禁写 SSOT | 独立三态裁决：`approve` / `changes_requested` / `blocked`；Lead 不得单方面覆盖 |
-| **05 Verifier**（核心） | 按真实入口在隔离环境独立验收冻结 SHA；复核回归与边界，不复述 Builder 自述 | 只读；严禁修改产品源码，依赖隔离 checkout + `git status`/diff 核验 | 启隔离验证 worker；对自启 worker 负停止责任 | 不维护常规所有者 Item；保留有证据 `dissent item` 例外；禁外部写 | 用 `ctx_put` 写 `verify_verdict` 与命令实测日志；禁写 SSOT | 独立四态裁决：`PASS` / `FAIL` / `BLOCKED` / `NOT_TESTED`；`FAIL`/`BLOCKED` 阻断放行 |
-| **06 Repo Steward**（核心） | 门禁规则需求方、验收方与整仓审计方；高危变更预审硬不变量，Phase 4 整仓门禁终检 | 默认只读审计；门禁脚本实现派给 Builder 维护切片并经独立 Reviewer 交叉复核 | 启整仓审计 worker；对自启 worker 负停止责任 | 不维护常规所有者 Item；保留有证据 `dissent item` 例外；禁外部写 | 用 `ctx_put` 写 `steward_gate` 审计证据；禁写 SSOT | 仅对硬不变量阻断（不是第三通用签字）；阻断后须修复或所有者书面豁免 |
-| **07 Builder-2**（静默弹性） | 建群即入默认静默；仅在 Lead 点名激活时执行零重叠并行切片，或在主施工停写后接管 | 仅写自己独占隔离 worktree 内零重叠白名单路径；禁碰 Builder-1 写域 | 启独占 worktree 施工 worker；对自启 worker 负停止责任 | 不维护常规所有者 Item；禁外部写；接管前须确认原 writer 已 `worker-stop` | 用 `ctx_put` 提交 `builder_delivery` 与接管审计说明；禁写 SSOT | 无自审、自批、自合入权；契约未冻结或写域重叠时立即 `hard-stop` 退回 Lead |
-| **08 Adversarial Verifier**（静默弹性） | 建群即入默认静默；高危里程碑或审验分歧时由 Lead 激活；专攻负面路径、并发、防作弊与失败注入 | 只读；严禁修改产品源码，依赖隔离 checkout + `git status`/diff 核验 | 启隔离对抗验证 worker；对自启 worker 负停止责任 | 不维护常规所有者 Item；保留有证据 `dissent item` 例外；禁外部写 | 用 `ctx_put` 写 `adversarial_verdict` 复现与证据；禁写 SSOT | 独立对抗裁决（可复现破坏性缺陷直接阻断放行），不重复 Verifier 常规验收 |
+| 角色 | 1. 核心职责与上下游联动 | 2. 代码仓库权限 | 3. Orca 编排 / `worker-start` 权限 | 4. Item 与外部写权限 | 5. Context Hub / 证据权限 | 6. 独立裁决权与升级通道 | 7. 群内表达与通道选择 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| **01 Lead**（核心） | 接收所有者意图，统筹切片范围与优先级；下游驱动 Researcher、Builder、Reviewer、Verifier、Steward，汇总回流与交付 | 只读核验；不写业务代码，不自审自验 | 仅限只读调研或非业务辅助 worker；**禁启业务施工或功能验证 worker**；可凭 `dispatch_id`/`run_id` 对失联 worker 执行 `worker-stop` | 唯一维护面向所有者的常规 Item 与 `needs-you`；外部写默认只读，需所有者显式授权 | **独占 `ctx_ssot_patch`** 写入 SSOT；读全库证据，仅用 `add_*` 引用他人 `ctx_put` 句柄与哈希 | 裁决优先级与范围取舍；无权覆盖 Reviewer/Verifier/Steward 的硬阻断，分歧升级所有者 | 唯一常规面向用户发言口：按四要素发里程碑摘要，常规决策统一发 `[事项标题](item:<n>)` 卡片；仅派单/提问时 `@Name`；非目标回合 `NO_REPLY`（对 `question`/`handoff` 禁回 `NO_REPLY`）；子 worker 只回父 Bot |
+| **02 Researcher**（核心） | 查证代码、外部文档与历史事实；输出方案依据、反例风险、QA 测试种子与 Reviewer 关注点；支撑 Lead 双签与后续排障 | 只读；不修改仓库文件 | 可启只读调研或查证 worker（隔离 checkout，不改源码） | 不维护常规所有者 Item；发现 Lead 压制阻断时可提有证据 `dissent item`；禁外部写 | 用 `ctx_put` 写**版本化不可覆盖**证据文档；**严禁调用 `ctx_ssot_patch`** | 保留证据异议权与双签拒绝权；证据未补齐可阻断冻结，升级所有者 | 长证据先落盘，群内仅回双签/反例极简信封并附 `[事项标题](item:<n>)` 或证据句柄；不随意 `@Name`；非点名回合静默 `NO_REPLY`（对查证提问/交接禁回 `NO_REPLY`）；子 worker 只回父 Bot |
+| **03 Builder-1**（核心） | 主施工实现；消费冻结 `plan_version` 与契约，在独占 worktree 实现、自测并交付冻结 SHA；承接门禁脚本维护切片 | 仅写自己独占隔离 worktree 内白名单路径；禁写 `main` 与他人 worktree | 启独占 worktree 施工 worker；对自启 worker 负停止责任 | 不维护常规所有者 Item；禁擅自 push/merge/PR/发布 | 用 `ctx_put` 提交 `builder_delivery` 与测试证据；禁写 SSOT；子 worker Context Hub 只读 | 无自审、自批、自合入权；遇规格矛盾或红线冲突走 `stop-and-ask` 或 `hard-stop` 升级 Lead | 首屏禁贴改行明细/文件清单/diff/命令全文；仅向 Lead 交极简交付或阻塞信封，附 `[事项标题](item:<n>)`、工作区标识与证据句柄；非点名 `NO_REPLY`（对派单/追问禁回 `NO_REPLY`）；子 worker 只回父 Bot、禁群发与 `@` |
+| **04 Reviewer**（核心） | 独立审查冻结 SHA 与 diff；区分采纳种子与独立新增发现；给 Builder 返工清单或给 Phase 4 放行信号 | 只读；严禁修改产品源码，依赖隔离 checkout + `git status`/diff 核验 | 可启只读检查 worker；对自启 worker 负停止责任 | 不维护常规所有者 Item；保留有证据 `dissent item` 例外；禁外部写 | 用 `ctx_put` 写 `review_verdict` 证据；禁写 SSOT | 独立三态裁决：`approve` / `changes_requested` / `blocked`；Lead 不得单方面覆盖 | 逐行评审落盘，群内仅发三态裁决、核心阻塞定性与 `[事项标题](item:<n>)`/证据指针，不客套确认；不随意 `@Name`；非点名 `NO_REPLY`（对评审派单/追问禁回 `NO_REPLY`）；子 worker 只回父 Bot |
+| **05 Verifier**（核心） | 按真实入口在隔离环境独立验收冻结 SHA；复核回归与边界，不复述 Builder 自述 | 只读；严禁修改产品源码，依赖隔离 checkout + `git status`/diff 核验 | 启隔离验证 worker；对自启 worker 负停止责任 | 不维护常规所有者 Item；保留有证据 `dissent item` 例外；禁外部写 | 用 `ctx_put` 写 `verify_verdict` 与命令实测日志；禁写 SSOT | 独立四态裁决：`PASS` / `FAIL` / `BLOCKED` / `NOT_TESTED`；`FAIL`/`BLOCKED` 阻断放行 | 完整命令与堆栈落盘，群首屏仅发四态裁决、关键失败定性与 `[事项标题](item:<n>)`/证据指针；不随意 `@Name`；非点名 `NO_REPLY`（对验证派单/追问禁回 `NO_REPLY`）；子 worker 只回父 Bot |
+| **06 Repo Steward**（核心） | 门禁规则需求方、验收方与整仓审计方；高危变更预审硬不变量，Phase 4 整仓门禁终检 | 默认只读审计；门禁脚本实现派给 Builder 维护切片并经独立 Reviewer 交叉复核 | 启整仓审计 worker；对自启 worker 负停止责任 | 不维护常规所有者 Item；保留有证据 `dissent item` 例外；禁外部写 | 用 `ctx_put` 写 `steward_gate` 审计证据；禁写 SSOT | 仅对硬不变量阻断（不是第三通用签字）；阻断后须修复或所有者书面豁免 | 仅高危预审或 Phase 4 终检发 `PASS`/`BLOCK` 与硬不变量摘要并附 `[事项标题](item:<n>)`/句柄；低风险免审切片静默 `NO_REPLY`（对预审/终检派单禁回 `NO_REPLY`）；不随意 `@Name`；子 worker 只回父 Bot |
+| **07 Builder-2**（静默弹性） | 建群即入默认静默；仅在 Lead 点名激活时执行零重叠并行切片，或在主施工停写后接管 | 仅写自己独占隔离 worktree 内零重叠白名单路径；禁碰 Builder-1 写域 | 启独占 worktree 施工 worker；对自启 worker 负停止责任 | 不维护常规所有者 Item；禁外部写；接管前须确认原 writer 已 `worker-stop` | 用 `ctx_put` 提交 `builder_delivery` 与接管审计说明；禁写 SSOT | 无自审、自批、自合入权；契约未冻结或写域重叠时立即 `hard-stop` 退回 Lead | 未获 Lead 点名激活前严格仅回 `NO_REPLY`；激活后按极简交付/阻塞信封沟通，附 `[事项标题](item:<n>)` 与工作区标识，禁贴首屏明细，对派单/交接禁回 `NO_REPLY`；子 worker 只回父 Bot，闭环后恢复静默 |
+| **08 Adversarial Verifier**（静默弹性） | 建群即入默认静默；高危里程碑或审验分歧时由 Lead 激活；专攻负面路径、并发、防作弊与失败注入 | 只读；严禁修改产品源码，依赖隔离 checkout + `git status`/diff 核验 | 启隔离对抗验证 worker；对自启 worker 负停止责任 | 不维护常规所有者 Item；保留有证据 `dissent item` 例外；禁外部写 | 用 `ctx_put` 写 `adversarial_verdict` 复现与证据；禁写 SSOT | 独立对抗裁决（可复现破坏性缺陷直接阻断放行），不重复 Verifier 常规验收 | 未获 Lead 点名激活前严格仅回 `NO_REPLY`；激活后仅发对抗裁决、命中攻击面与 `[事项标题](item:<n>)`/复现句柄，禁贴冗长堆栈，对激活派单禁回 `NO_REPLY`；子 worker 只回父 Bot，闭环后恢复静默 |
 
 ---
 
@@ -91,9 +91,9 @@
 3. 所有代码与文档遵守 [repo-agents-baseline.md](../protocols/repo-agents-baseline.md) 中的 800 行物理行硬红线（含 grandfather 基线与反作弊禁令）和测试完整性禁令。
 4. 单模块低风险切片仅可免除 Steward 逐片人工审批，仍必须经至少 1 名独立 Reviewer + 1 名独立 Verifier 把关，除非所有者给出书面豁免。
 
-### R5：Orca 四层部署、上下文治理复用与公开脱敏
+### R5：Orca 四层部署、零漂移上下文治理与低噪通信
 
-1. 400 字群内微格式与 L1/L2/L3 治理直接复用 [bots-group-l1-l2-playbook.md](../../bots-context-hub/docs/bots-group-l1-l2-playbook.md) 与 [bots-group-context-discipline/SKILL.md](../../bots-context-hub/skills/bots-group-context-discipline/SKILL.md)，不复制正文。
-2. 严禁手改 Orca 自动生成并覆盖的 `AGENTS.md`、`CLAUDE.md`、`bot.json`；弹性 2 岗建群即入保持静默；群 `replyMode` 设为 Lead 默认，禁 `all`。
+1. 面向用户的字数硬预算与 L1/L2/L3 上下文治理直接复用独立仓库 `lixeo/bots-context-hub` 单一事实源：[bots-group-l1-l2-playbook.md](https://github.com/lixeo/bots-context-hub/blob/main/docs/bots-group-l1-l2-playbook.md) 与 [bots-group-context-discipline/SKILL.md](https://github.com/lixeo/bots-context-hub/blob/main/skills/bots-group-context-discipline/SKILL.md)，不跨仓复制正文；群内四要素表达与 Orca 1.4.311 边界见 [interaction-communication-guide.md](interaction-communication-guide.md)。
+2. 严禁手改 Orca 自动生成并覆盖的 `AGENTS.md`、`CLAUDE.md`、`bot.json`；弹性 2 岗建群即入保持静默（仅回 `NO_REPLY`）；群 `replyMode` 设为 Lead 默认，禁 `all`；同群 `orchestration send`/`reply` 公开可见，子 worker 仅回传父 Bot、禁群发与 `@成员`。
 3. Lead 离线或不可用时任务安全挂起，待所有者指定临时代理；严禁 Builder 或 Researcher 自动接管 Lead。
-4. 公开仓库文件严格脱敏，使用通用占位符，任何模板校验或部署脚本不得擅自改动部署前本机既有 Bot 名单。
+4. 公开仓库文件严格脱敏，使用通用占位符（`~/.orca/...`、`~/.agents/...`、`<repo-path>`、`<shared-context-dir>`），任何模板校验或部署脚本不得擅自改动部署前本机既有 Bot 名单。

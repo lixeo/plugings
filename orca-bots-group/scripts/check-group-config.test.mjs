@@ -535,3 +535,165 @@ test('resolveRepoLinkTarget rejects Windows drives, UNC/protocol-relative paths,
   assert.equal(allowedRes.ok, true, JSON.stringify(allowedRes.violations));
   assert.equal(allowedRes.violations.length, 0);
 });
+
+test('root README relative link check catches any missing relative target while skipping external and anchor links', (t) => {
+  const { baseDir, rootDir, readmePath } = createValidFixture(t);
+  fs.mkdirSync(path.join(baseDir, 'other-plugin'), { recursive: true });
+  fs.writeFileSync(path.join(baseDir, 'other-plugin', 'README.md'), '# Other\n', 'utf8');
+
+  // Valid link to another plugin + external + anchor passes
+  fs.writeFileSync(
+    readmePath,
+    [
+      '# Repo',
+      '',
+      'See [Group](orca-bots-group/README.md), [Other](other-plugin/README.md),',
+      '[Anchor](#repo), [Web](https://github.com/lixeo/bots-context-hub).',
+    ].join('\n'),
+    'utf8',
+  );
+  let res = checkGroupConfig({ root: rootDir, readme: readmePath });
+  assert.equal(res.ok, true, JSON.stringify(res.violations));
+
+  // Missing relative link outside orca-bots-group/ fails with broken-link
+  fs.writeFileSync(
+    readmePath,
+    [
+      '# Repo',
+      '',
+      'See [Group](orca-bots-group/README.md) and [Missing](other-plugin/missing.md).',
+    ].join('\n'),
+    'utf8',
+  );
+  res = checkGroupConfig({ root: rootDir, readme: readmePath });
+  assert.equal(res.ok, false);
+  const broken = res.violations.filter((v) => v.rule === 'broken-link');
+  assert.equal(broken.length, 1, JSON.stringify(res.violations));
+  assert.ok(broken[0].message.includes('other-plugin/missing.md'));
+});
+
+test('legacy-reference catches migrated relative paths, old subpaths, old CLI path, and legacy group placeholder', (t) => {
+  const hub = 'bots-context' + '-hub';
+  const legacyCases = [
+    ['package', `See [Old](..${'/'}${hub}/docs/bots-group-l1-l2-playbook.md)`],
+    ['package', `See [Stub](..${'/'}${hub}/README.md)`],
+    ['package', `Win stub: ..\\${hub}\\README.md`],
+    ['package', `Win nested: ..\\..\\${hub}\\docs\\bots-group-l1-l2-playbook.md`],
+    ['package', `CLI path: ${hub}/${'mcp'}/${'cli.mjs'}`],
+    ['package', `Win CLI path: ${hub}\\${'mcp'}\\${'cli.mjs'}`],
+    ['package', `Dir: ~/.orca/bots/${'group-' + 'orca'}/context/topic/a.md`],
+    ['readme', `Broken ref: ${hub}/docs/bots-group-l1-l2-playbook.md`],
+    ['readme', `Win ref: ${hub}\\docs\\bots-group-l1-l2-playbook.md`],
+    ['readme', `Broken skill: ${hub}/skills/bots-group-context-discipline/SKILL.md`],
+    ['readme', `Win skill: ${hub}\\skills\\bots-group-context-discipline\\SKILL.md`],
+    ['readme', `Old dir: ~/.orca/bots/${'group-' + 'orca'}/context/a.md`],
+  ];
+
+  for (const [target, payload] of legacyCases) {
+    const { rootDir, readmePath } = createValidFixture(t);
+    if (target === 'package') {
+      fs.writeFileSync(path.join(rootDir, 'docs', 'matrix.md'), `# Matrix\n\n${payload}\n`, 'utf8');
+    } else {
+      fs.writeFileSync(
+        readmePath,
+        `# Repo\n\nSee [Group](orca-bots-group/README.md).\n${payload}\n`,
+        'utf8',
+      );
+    }
+    const res = checkGroupConfig({ root: rootDir, readme: readmePath });
+    assert.equal(res.ok, false, `Expected failure for payload: ${payload}`);
+    const legacyViolations = res.violations.filter((v) => v.rule === 'legacy-reference');
+    assert.equal(
+      legacyViolations.length,
+      1,
+      `Expected exactly 1 legacy-reference for "${payload}", got: ${JSON.stringify(res.violations)}`,
+    );
+  }
+
+  // Canonical external URLs and root README stub link bots-context-hub/README.md must pass
+  const { baseDir, rootDir, readmePath } = createValidFixture(t);
+  fs.mkdirSync(path.join(baseDir, hub), { recursive: true });
+  fs.writeFileSync(path.join(baseDir, hub, 'README.md'), '# Redirect\n', 'utf8');
+  fs.writeFileSync(
+    path.join(rootDir, 'docs', 'matrix.md'),
+    [
+      '# Matrix',
+      '',
+      `[Playbook](https://github.com/lixeo/${hub}/blob/main/docs/bots-group-l1-l2-playbook.md)`,
+      `[DirectDoc](https://github.com/lixeo/${hub}/docs/bots-group-l1-l2-playbook.md)`,
+      `[Skill](https://github.com/lixeo/${hub}/blob/main/skills/bots-group-context-discipline/SKILL.md)`,
+      'Fallback: `<shared-context-dir>/topic/a.md` and `~/.orca/context-hub/bin/cli-shim.mjs`.',
+    ].join('\n'),
+    'utf8',
+  );
+  fs.writeFileSync(
+    readmePath,
+    `# Repo\n\nSee [Group](orca-bots-group/README.md) and [Redirect](${hub}/README.md).\n`,
+    'utf8',
+  );
+  const cleanRes = checkGroupConfig({ root: rootDir, readme: readmePath });
+  assert.equal(cleanRes.ok, true, JSON.stringify(cleanRes.violations));
+});
+
+test('legacy-wording catches deprecated budget phrases, allows larger numbers, and skips self script/test files', (t) => {
+  const wordingPayloads = [
+    '400' + ' 字',
+    '400' + '字',
+    '预算 ' + '400' + ' 字以内',
+    '限制' + '400' + '字',
+    '使用' + '微' + '格式输出',
+  ];
+
+  for (const payload of wordingPayloads) {
+    const { rootDir, readmePath } = createValidFixture(t);
+    fs.writeFileSync(path.join(rootDir, 'docs', 'matrix.md'), `# Matrix\n\n${payload}\n`, 'utf8');
+    const res = checkGroupConfig({ root: rootDir, readme: readmePath });
+    assert.equal(res.ok, false, `Expected failure for payload: ${payload}`);
+    assert.ok(
+      res.violations.some((v) => v.rule === 'legacy-wording'),
+      `Expected legacy-wording for "${payload}", got: ${JSON.stringify(res.violations)}`,
+    );
+  }
+
+  // Leading digit boundary prevents false positives on numbers ending with 400
+  for (const allowedPayload of ['1400 字', '5400字', '上限 1400 字', '全文约 5400字']) {
+    const { rootDir, readmePath } = createValidFixture(t);
+    fs.writeFileSync(path.join(rootDir, 'docs', 'matrix.md'), `# Matrix\n\n${allowedPayload}\n`, 'utf8');
+    const res = checkGroupConfig({ root: rootDir, readme: readmePath });
+    assert.equal(
+      res.ok,
+      true,
+      `Expected "${allowedPayload}" to pass without legacy-wording, got: ${JSON.stringify(res.violations)}`,
+    );
+  }
+
+  // Root README is also scanned for legacy-wording
+  const { rootDir, readmePath } = createValidFixture(t);
+  fs.writeFileSync(
+    readmePath,
+    `# Repo\n\nSee [Group](orca-bots-group/README.md) with ${'400' + ' 字'}${'微' + '格式'}.\n`,
+    'utf8',
+  );
+  let res = checkGroupConfig({ root: rootDir, readme: readmePath });
+  assert.equal(res.ok, false);
+  assert.ok(res.violations.some((v) => v.rule === 'legacy-wording'));
+
+  // Self-excluded script/test files skip built-in legacy scans
+  const { rootDir: selfRoot, readmePath: selfReadme } = createValidFixture(t);
+  fs.writeFileSync(
+    path.join(selfRoot, 'scripts', 'check-group-config.mjs'),
+    `// ${'400' + ' 字'} ${'微' + '格式'} ${'group-' + 'orca'}\n`,
+    'utf8',
+  );
+  res = checkGroupConfig({ root: selfRoot, readme: selfReadme });
+  assert.equal(res.ok, true, JSON.stringify(res.violations));
+});
+
+test('real repository integration check passes with zero violations on current worktree', () => {
+  const realRoot = path.resolve(import.meta.dirname, '..');
+  const realReadme = path.resolve(realRoot, '..', 'README.md');
+  const res = checkGroupConfig({ root: realRoot, readme: realReadme });
+  assert.equal(res.ok, true, JSON.stringify(res.violations, null, 2));
+  assert.equal(res.violations.length, 0);
+  assert.ok(res.checkedFiles.length >= 18, `Expected >= 18 checked files, got ${res.checkedFiles.length}`);
+});
