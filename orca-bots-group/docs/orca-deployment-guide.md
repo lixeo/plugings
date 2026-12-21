@@ -27,7 +27,7 @@ Orca 对 Bot Home 与仓库文件的管理边界清晰，部署时严格区分�
 ### 第 3 层：每 Bot 受管副本 `skills/orca-bots-group-protocol/SKILL.md`
 
 - **路径**：`~/.orca/bots/<bot-name>/skills/orca-bots-group-protocol/SKILL.md`
-- **来源**：仓库内 [orca-bots-group-protocol/SKILL.md](../skills/orca-bots-group-protocol/SKILL.md)（`version: 2.1.0`）。
+- **来源**：仓库内 [orca-bots-group-protocol/SKILL.md](../skills/orca-bots-group-protocol/SKILL.md)（`version: 2.2.0`）。
 - **一致性与防漂移校验**：全组 8 个 Bot 必须持有完全一致的受管副本，禁止某个 Bot 私自改动本地副本导致规则漂移。部署与例行巡检时，使用 SHA-256 比对源模板与 8 份落盘副本：
 
 ```sh
@@ -40,7 +40,7 @@ for bot in <bot-1> <bot-2> <bot-3> <bot-4> <bot-5> <bot-6> <bot-7> <bot-8>; do
 done
 ```
 
-若任一副本哈希与源模板不一致或版本号不是 `2.1.0`，先查明漂移原因，经所有者确认后重新同步源模板。
+若任一副本哈希与源模板不一致或版本号不是 `2.2.0`，先查明漂移原因，经所有者确认后重新同步源模板。
 
 > **相对链接层级说明**：仓库内 `roles/*/SOUL.md` 与 `skills/orca-bots-group-protocol/SKILL.md` 中的相对 Markdown 链接均为仓库内参考路径（供仓库内阅读跳转与门禁脚本校验）；复制到本机 `~/.orca/bots/<bot-name>/` 后目录层级发生变化属预期行为，无需为此修改受管副本内容。
 
@@ -70,7 +70,7 @@ done
 4. **`status` 不唤醒、群内通道边界与常规 Item**：
    - 被动状态同步（`status` / `task-update`）用于记录进展，不唤醒协调者或全群。
    - 在 Orca 1.4.311 中同群 `orchestration send` 与 `reply` 直接渲染在群房间、不是私密通道；`@Name` 是强制唤醒动作，非点名纯静默输出整条 `NO_REPLY`（但对 `question`/`handoff` 严禁回 `NO_REPLY`）。完整通信边界见 [interaction-communication-guide.md](interaction-communication-guide.md)。
-   - 面向所有者的常规 Item 与 `needs-you` 仅由 `01-lead` 维护并通过原生可点击 `[事项标题](item:<n>)` 卡片发出；独立角色（Researcher、Reviewer、Verifier、Adversarial Verifier、Repo Steward）保留在发现硬红线被压制时提交有证据 `dissent item` 的例外通道。
+   - 面向所有者的常规 Item 与 `needs-you` 仅由 `01-lead` 维护并通过原生可点击 `[事项标题](item:<n>)` 卡片发出（实际发送须原生裸写，不包反引号/代码块）；`ctx://` 句柄只以纯文本或行内代码输出（严禁 Markdown/HTML 链接）；独立角色（Researcher、Reviewer、Verifier、Adversarial Verifier、Repo Steward）保留在发现硬红线被压制时提交有证据 `dissent item` 的例外通道。
 
 ---
 
@@ -100,6 +100,6 @@ node --test orca-bots-group/scripts/check-group-config.test.mjs
 - [ ] 上述两条门禁与单元测试全部返回退出码 `0`。
 - [ ] 已向所有者展示目标 Bot 名单与待写路径清单，并获得明确确认。
 - [ ] 未改动 Orca 自动管理的 `AGENTS.md`、`CLAUDE.md`、`bot.json`。
-- [ ] 8 个 Bot 的 `skills/orca-bots-group-protocol/SKILL.md` SHA-256 一致且 `version: 2.1.0`。
+- [ ] 8 个 Bot 的 `skills/orca-bots-group-protocol/SKILL.md` SHA-256 一致且 `version: 2.2.0`。
 - [ ] 群 `replyMode` 已设为 Lead 默认（非 `all`），弹性 2 岗已入群并处于静默待命状态。
 - [ ] 目标仓库根 `AGENTS.md` 已合并 [repo-agents-baseline.md](../protocols/repo-agents-baseline.md)，worker 派工模板已绑定 [worker-spec-header.md](../protocols/worker-spec-header.md)。

@@ -8,9 +8,9 @@
 
 每个任务切片只建立**唯一一条主干上下文**，杜绝多处复制和群聊考古：
 
-- **1 个 Lead Item**：由 Lead 创建并维护的常规所有者任务单（群内一律用原生可点击 `[事项标题](item:<n>)` 引用，裸文本 `item:<n>` 不会自动变链接），所有 `worker-start` 必须绑定 `--item <Lead Item>`。
+- **1 个 Lead Item**：由 Lead 创建并维护的常规所有者任务单（群内一律用原生可点击 `[事项标题](item:<n>)` 引用，实际发送裸写、不包反引号/代码块；裸文本 `item:<n>` 不会自动变链接），所有 `worker-start` 必须绑定 `--item <Lead Item>`。
 - **1 个 plan scope**：在 Context Hub 中对应单一 scope 的 SSOT（由 Lead 独占写入，按 R1 执行）；无 MCP 时对应单一共享目录中的 `ssot.md`。
-- **1 个证据目录**：同 scope 下的版本化 `ctx_put` 证据句柄集合（`ctx://<scope>/<key>` 仅 Context Hub 检索键，宿主不可点击；无 MCP 时回退 `<shared-context-dir>/<topic>/` + Item `--file` 附件）。
+- **1 个证据目录**：同 scope 下的版本化 `ctx_put` 证据句柄集合（`ctx://<scope>/<key>` 仅 Context Hub 检索键，宿主不可点击；群内只以纯文本或行内代码输出，严禁 Markdown/HTML 链接；无 MCP 时回退 `<shared-context-dir>/<topic>/` + Item `--file` 附件）。
 
 所有角色只在这一条 Slice Packet 上追加对应类型的结构化区块（7 种内部交付/裁决区块：`plan_freeze`、`builder_delivery`、`review_verdict`、`verify_verdict`、`adversarial_verdict`、`steward_gate`、`slice_retro_feedback`，外加面向用户群屏同步的 `public_summary`），不另起并行文档或新群线程。
 
@@ -130,7 +130,7 @@
 - **触发条件**：违反 `bots-context-hub` L1 发送闸门、首屏出现禁发清单内容、触发 `all` 广播或无故 `@Name`、子 worker 直接群发、把 `NO_REPLY` 当已读回执或混在正文末尾、跨成员滥用 peer request 或使用 `--chat new`。
 - **裁决人**：Lead（执行群聊路由收敛与叫停）。
 - **硬规则**：
-  - 字数硬预算与 L1 四项发送闸门直接复用单一事实源 [bots-group-l1-l2-playbook.md](https://github.com/lixeo/bots-context-hub/blob/main/docs/bots-group-l1-l2-playbook.md) 与 [bots-group-context-discipline/SKILL.md](https://github.com/lixeo/bots-context-hub/blob/main/skills/bots-group-context-discipline/SKILL.md)（不跨仓复制正文）；面向用户同步严格遵守 [interaction-communication-guide.md](interaction-communication-guide.md) 的四要素模板与首屏禁发清单，长文先落盘再发 `[事项标题](item:<n>)`、执行 Bot/工作区标识与证据句柄。
+  - 字数硬预算与 L1 四项发送闸门直接复用单一事实源 [bots-group-l1-l2-playbook.md](https://github.com/lixeo/bots-context-hub/blob/main/docs/bots-group-l1-l2-playbook.md) 与 [bots-group-context-discipline/SKILL.md](https://github.com/lixeo/bots-context-hub/blob/main/skills/bots-group-context-discipline/SKILL.md)（不跨仓复制正文）；面向用户同步严格遵守 [interaction-communication-guide.md](interaction-communication-guide.md) 的四要素模板与首屏禁发清单，长文先落盘再发 `[事项标题](item:<n>)`、执行 Bot/工作区标识与证据句柄。发群前按交互指南 M1–M5 自检：`ctx://` 句柄只用纯文本或行内代码（禁 Markdown/HTML 链接），绑定事项用原生裸 item 链接（不包反引号/代码块），每条消息至多 1 个证据句柄 + 1 个绑定 item 链接。
   - **Orca 1.4.311 真实边界**：无群消息折叠/隐藏 API；同群 `orchestration send` 与 `reply` 直接渲染在群房间、不是私密通道；`@Name` 是强制唤醒动作，非交棒/提问严禁随意写；纯静默必须整条仅输出 `NO_REPLY`（绝不是已读回执，对 `question`/`handoff` 严禁回 `NO_REPLY`，也不得混在正文末尾）；子 worker 仅回传父 Bot，严禁直接群发、`@成员` 或调用 `orchestration send`。
   - peer request 仅限当前成员并锚定原始 owner 指令，严禁 `--chat new`；`status` / `task-update` 不唤醒；常规所有者 Item / `needs-you` 仅 Lead 维护（保留有证据 `dissent item` 例外）。
 - **升级路径**：Lead 立即叫停刷屏并要求改发四要素摘要与句柄，必要时凭 id 执行 `worker-stop` 止损；若群配置异常持续触发广播，上报所有者修正群配置。

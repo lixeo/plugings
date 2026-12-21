@@ -93,7 +93,7 @@
 
 ### R5：Orca 四层部署、零漂移上下文治理与低噪通信
 
-1. 面向用户的字数硬预算与 L1/L2/L3 上下文治理直接复用独立仓库 `lixeo/bots-context-hub` 单一事实源：[bots-group-l1-l2-playbook.md](https://github.com/lixeo/bots-context-hub/blob/main/docs/bots-group-l1-l2-playbook.md) 与 [bots-group-context-discipline/SKILL.md](https://github.com/lixeo/bots-context-hub/blob/main/skills/bots-group-context-discipline/SKILL.md)，不跨仓复制正文；群内四要素表达与 Orca 1.4.311 边界见 [interaction-communication-guide.md](interaction-communication-guide.md)。
+1. 面向用户的字数硬预算与 L1/L2/L3 上下文治理直接复用独立仓库 `lixeo/bots-context-hub` 单一事实源：[bots-group-l1-l2-playbook.md](https://github.com/lixeo/bots-context-hub/blob/main/docs/bots-group-l1-l2-playbook.md) 与 [bots-group-context-discipline/SKILL.md](https://github.com/lixeo/bots-context-hub/blob/main/skills/bots-group-context-discipline/SKILL.md)，不跨仓复制正文；群内四要素表达与 Orca 1.4.311 边界见 [interaction-communication-guide.md](interaction-communication-guide.md)。群内 `ctx://` 句柄只用纯文本或行内代码输出，严禁 Markdown/HTML 链接；事项入口统一原生 `[事项标题](item:<n>)`（不包反引号/代码块）；每条消息至多 1 个证据句柄 + 1 个绑定 item 链接（二者不计字数）。
 2. 严禁手改 Orca 自动生成并覆盖的 `AGENTS.md`、`CLAUDE.md`、`bot.json`；弹性 2 岗建群即入保持静默（仅回 `NO_REPLY`）；群 `replyMode` 设为 Lead 默认，禁 `all`；同群 `orchestration send`/`reply` 公开可见，子 worker 仅回传父 Bot、禁群发与 `@成员`。
 3. Lead 离线或不可用时任务安全挂起，待所有者指定临时代理；严禁 Builder 或 Researcher 自动接管 Lead。
 4. 公开仓库文件严格脱敏，使用通用占位符（`~/.orca/...`、`~/.agents/...`、`<repo-path>`、`<shared-context-dir>`），任何模板校验或部署脚本不得擅自改动部署前本机既有 Bot 名单。

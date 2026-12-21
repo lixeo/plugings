@@ -1,4 +1,4 @@
-# Orca Bots Group v2.1
+# Orca Bots Group v2.2
 
 面向 Orca 多 Bot 协作的 8 角色工程团队模板包（6 个核心角色 + 2 个静默弹性角色），覆盖需求双签、隔离施工、双盲审验、整仓门禁、低噪群内交互协议与轻量反馈回路。
 
@@ -66,7 +66,7 @@ flowchart TD
 - L1 群聊上下文纪律技能：[bots-group-context-discipline/SKILL.md](https://github.com/lixeo/bots-context-hub/blob/main/skills/bots-group-context-discipline/SKILL.md)
 - 独立仓库与插件安装入口：[lixeo/bots-context-hub](https://github.com/lixeo/bots-context-hub)
 
-为了防止跨仓规范漂移，本目录**不复制** `bots-context-hub` 中的字数预算正文或第二份上下文纪律文本；群内交互细则与 Orca 1.4.311 宿主边界见 [docs/interaction-communication-guide.md](docs/interaction-communication-guide.md)，团队公共技能 [skills/orca-bots-group-protocol/SKILL.md](skills/orca-bots-group-protocol/SKILL.md) 仅声明衔接关系与 canonical 链接。
+为了防止跨仓规范漂移，本目录**不复制** `bots-context-hub` 中的字数预算正文或第二份上下文纪律文本；群内句柄/链接格式遵循 canonical 规则（M1–M5）：`ctx://` 句柄只作纯文本或行内代码（严禁 Markdown/HTML 链接），绑定事项用原生裸 item 链接（不包反引号/代码块），每条消息至多 1 个证据句柄 + 1 个绑定 item 链接（二者不计字数）；群内交互细则与 Orca 1.4.311 宿主边界见 [docs/interaction-communication-guide.md](docs/interaction-communication-guide.md)，团队公共技能 [skills/orca-bots-group-protocol/SKILL.md](skills/orca-bots-group-protocol/SKILL.md) 仅声明衔接关系与 canonical 链接。
 
 ### 无 Context Hub MCP 时的回退通道
 
@@ -94,7 +94,7 @@ orca-bots-group/
 │   └── slice-packet-templates.md              # 8 个 Slice Packet 结构化区块模板（含 public_summary）
 ├── skills/
 │   └── orca-bots-group-protocol/
-│       └── SKILL.md                           # 全组 8 Bot 同步副本技能（version 2.1.0）
+│       └── SKILL.md                           # 全组 8 Bot 同步副本技能（version 2.2.0）
 ├── roles/
 │   ├── 01-lead/SOUL.md
 │   ├── 02-researcher/SOUL.md

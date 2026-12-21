@@ -63,6 +63,6 @@
 
 ## 3. 派工与收尾核对
 
-1. **派工前**：父 Bot 确认 `base_sha` 精确、`write_whitelist` 无歧义，并将完整 spec 文件保存至本地受控路径后通过 `--spec-file` 传入，同时绑定 `--item <Lead Item>`。
+1. **派工前**：父 Bot 确认 `base_sha` 精确、`write_whitelist` 无歧义，并将完整 spec 文件保存至本地受控路径后通过 `--spec-file` 传入，同时绑定 `--item <Lead Item>`。spec 内句柄保持纯文本；群屏格式由父 Bot 按 [interaction-communication-guide.md](../docs/interaction-communication-guide.md) M1–M5 自检；子 worker 禁群发（见上文第 3 条）。
 2. **派工后**：父 Bot 立即把 `dispatch_id` / `run_id` 登记到 Slice Packet，便于失联时由 Lead 执行 `worker-stop`。
 3. **验收前**：父 Bot 检查回传的 `git diff --name-only`（施工类）或空 `git status`（只读类），确认未越界后再将结构化区块追加至 Slice Packet（模板见 [slice-packet-templates.md](slice-packet-templates.md)）。

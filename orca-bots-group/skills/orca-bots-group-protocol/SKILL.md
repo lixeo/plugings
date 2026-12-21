@@ -1,10 +1,10 @@
 ---
 name: orca-bots-group-protocol
 description: Orca 8 角色工程协作组公共协议副本：分级反迎合、第一性原理与 800 行硬红线、R1-R5 双签与交接纪律、低噪群屏四要素与 Bot 间交互协议、bots-context-hub 零漂移衔接及无 MCP 回退。
-version: 2.1.0
+version: 2.2.0
 ---
 
-# Orca Bots Group 公共协议（v2.1.0）
+# Orca Bots Group 公共协议（v2.2.0）
 
 本技能以**受管一致副本**部署至全组 8 个 Bot 的 `~/.orca/bots/<bot-name>/skills/orca-bots-group-protocol/SKILL.md`（通过 SHA-256 校验与源模板完全一致，严禁单 Bot 私改导致漂移）。完整矩阵与流程见 [能力权限矩阵](../../docs/capability-permission-matrix.md)、[交互通信指南](../../docs/interaction-communication-guide.md)、[协作流与防死锁](../../docs/workflow-collaboration.md) 与 [部署指南](../../docs/orca-deployment-guide.md)。
 
@@ -45,12 +45,12 @@ version: 2.1.0
 
 完整规则与 Orca 1.4.311 宿主边界见 [interaction-communication-guide.md](../../docs/interaction-communication-guide.md)：
 
-1. **面向用户四要素模板**：里程碑与阻塞同步统一输出「完成了什么 / 结论或阻塞 / 下一步计划 / 需要你决策（常规由 Lead 通过 `[事项标题](item:<n>)` 卡片发出）」。
+1. **面向用户四要素模板**：里程碑与阻塞同步统一输出「完成了什么 / 结论或阻塞 / 下一步计划 / 需要你决策（常规由 Lead 通过原生裸 `[事项标题](item:<n>)` 卡片发出，实际发送不包反引号/代码块）」。
 2. **首屏禁发清单**：除用户显式点名索要外，首屏禁贴具体改行明细（`file:line`）、增删文件清单、命令全文、报错堆栈、整段代码/diff、长篇多级报告、逐项勾选日志与成员间客套确认。
 3. **3 条真实可达细节路径**：
-   - 原生可点击事项链接 `[事项标题](item:<n>)`（裸文本 `item:<n>` 不会自动变链接；完整摘要、裁决与 `--file` 附件挂在 Item 下）；
+   - 原生可点击事项链接 `[事项标题](item:<n>)`（须原生裸写，实际发送不包反引号、不放代码块；裸文本 `item:<n>` 不会自动变链接；完整摘要、裁决与 `--file` 附件挂在 Item 下）；
    - 标注执行 Bot/角色与工作区标识，供用户切入对应会话/工作区或群内追问（Orca 1.4.311 无原生 `workspace://` 深链，严禁硬编码本机绝对路径）；
-   - Context Hub 证据句柄 `ctx://<scope>/<key>`（仅检索键、宿主不可点；无 MCP 回退 `<shared-context-dir>` 或 Item `--file`）。
+   - Context Hub 证据句柄 `ctx://<scope>/<key>`（仅检索键、宿主不可点；群内只以纯文本或行内代码输出，严禁 Markdown/HTML 链接；无 MCP 回退 `<shared-context-dir>` 或 Item `--file`）。
 4. **四类 Bot 间信封与 Orca 1.4.311 边界**：
    - 覆盖计划讨论/双签、工作分派/交付、审验/返工、静默与防断棒四类信封；
    - 插件无折叠/隐藏 API，同群 `orchestration send` 与 `reply` 直接渲染在群房间、不是私密通道；
@@ -67,7 +67,7 @@ version: 2.1.0
 - L1 群聊上下文纪律技能：[bots-group-context-discipline/SKILL.md](https://github.com/lixeo/bots-context-hub/blob/main/skills/bots-group-context-discipline/SKILL.md)
 - 独立仓库与插件入口：[lixeo/bots-context-hub](https://github.com/lixeo/bots-context-hub)
 
-核心衔接规则：长篇报告先落盘取句柄与哈希，群内只发四要素结论与指针；阅读长文先索引再分段拉取；阶段切换并更新 SSOT 后执行里程碑 `/compact`。
+核心衔接规则：长篇报告先落盘取句柄与哈希，群内只发四要素结论与指针；阅读长文先索引再分段拉取；阶段切换并更新 SSOT 后执行里程碑 `/compact`。发群前按 M1–M5 自检（`ctx://` 句柄只作纯文本或行内代码、禁用 Markdown/HTML 链接；绑定事项用原生裸 item 链接、不包反引号/代码块；每条消息至多 1 个证据句柄 + 1 个绑定 item 链接，二者不计字数），细则见交互指南。
 
 ---
 

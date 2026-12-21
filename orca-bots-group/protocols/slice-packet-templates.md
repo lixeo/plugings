@@ -209,20 +209,20 @@ open_items:
 ```yaml
 block_type: public_summary
 plan_version: <vX.Y-rN>
-item_link: "[<事项标题>](item:<n>)" # 必须写成原生可点击 Markdown 链接，勿仅写裸文本 item:<n>
+item_link: "[<事项标题>](item:<n>)" # 必须写成原生可点击 Markdown 链接，勿仅写裸文本 item:<n>；实际发送须裸写，勿包反引号/代码块
 what_done: <一句话交付结果与关键影响，不列文件/行号清单或 diff>
 verdict_or_blocker: <独立裁决枚举（如 approve + PASS / BLOCK）或风险与阻塞定性>
 next_step: <下一棒由谁推进什么；非立即唤醒勿写 @Name>
 needs_decision: <待所有者拍板项与推荐选项（附 item_link 卡片）；无则写 none>
 detail_paths:
-  item_entry: "[<事项标题>](item:<n>)"
+  item_entry: "[<事项标题>](item:<n>)" # 裸写原生可点击 Markdown 链接，勿包反引号/代码块
   executor_bot: <01-lead | 02-researcher | 03-builder-1 | 04-reviewer | 05-verifier | 06-repo-steward | 07-builder-2 | 08-adversarial-verifier>
   workspace_label: <branch-or-worktree-placeholder> # Orca 1.4.311 无原生 workspace:// 深链，严禁写本机绝对路径
-  evidence_handle: <ctx://<scope>/<key>> # Context Hub 检索键，宿主不可点击
-  fallback_handle: <<shared-context-dir>/<topic>/<file>.md | item:<n> --file | N/A>
+  evidence_handle: <ctx://<scope>/<key>> # Context Hub 检索键，宿主不可点击；群内以纯文本或行内代码输出，严禁 Markdown/HTML 链接
+  fallback_handle: <<shared-context-dir>/<topic>/<file>.md | item:<n> --file | N/A> # 回退路径同样纯文本/行内代码输出
 ```
 
-群内渲染参考格式：
+群内渲染参考格式（M1–M5：item 链接为原生裸链、不包反引号/代码块；`ctx://` 句柄只作纯文本或行内代码、严禁 Markdown/HTML 链接；每条消息最多 1 个证据句柄 + 1 个绑定 item 链接，二者不计字数，其余正文按角色预算计字）：
 
 ```markdown
 - **完成了什么**：<what_done>
@@ -230,5 +230,7 @@ detail_paths:
 - **下一步计划**：<next_step>
 - **需要你决策**：<needs_decision>
 
-详情：`[<事项标题>](item:<n>)` · 执行：`<executor_bot>`（`<workspace_label>`）· 证据：`<evidence_handle | fallback_handle>`
+详情：[<事项标题>](item:<n>) · 执行：<executor_bot>（<workspace_label>）· 证据：<evidence_handle | fallback_handle>
 ```
+
+> 反例（必须被 M5 自检拦截，勿照抄）：反引号包住 item 链接会退化为不可点击的行内代码；`[证据](ctx://<scope>/<key>)`、`<ctx://<scope>/<key>>`、HTML `<a href="ctx://<scope>/<key>">证据</a>` 均渲染为无 href 的蓝色假链接；裸文本 `item:<n>` 不会自动变链接；把链接放进代码围栏或 4 空格缩进同样失效。
