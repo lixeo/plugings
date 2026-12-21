@@ -209,13 +209,13 @@ open_items:
 ```yaml
 block_type: public_summary
 plan_version: <vX.Y-rN>
-item_link: "[<事项标题>](item:<n>)" # 必须写成原生可点击 Markdown 链接，勿仅写裸文本 item:<n>；实际发送须裸写，勿包反引号/代码块
+item_link: "[<事项标题>](item:<n>)" # 唯一事项入口（与 detail_paths.item_entry 同一链接；群屏仅在详情行渲染 1 次）；必须原生裸写，勿包反引号/代码块
 what_done: <一句话交付结果与关键影响，不列文件/行号清单或 diff>
 verdict_or_blocker: <独立裁决枚举（如 approve + PASS / BLOCK）或风险与阻塞定性>
 next_step: <下一棒由谁推进什么；非立即唤醒勿写 @Name>
-needs_decision: <待所有者拍板项与推荐选项（附 item_link 卡片）；无则写 none>
+needs_decision: <待所有者拍板项与推荐选项（无则写 none；不另放第二个 item 链接，事项入口统一由详情行承载）>
 detail_paths:
-  item_entry: "[<事项标题>](item:<n>)" # 裸写原生可点击 Markdown 链接，勿包反引号/代码块
+  item_entry: "[<事项标题>](item:<n>)" # 与 item_link 同一入口；群屏详情行仅渲染 1 次，勿重复
   executor_bot: <01-lead | 02-researcher | 03-builder-1 | 04-reviewer | 05-verifier | 06-repo-steward | 07-builder-2 | 08-adversarial-verifier>
   workspace_label: <branch-or-worktree-placeholder> # Orca 1.4.311 无原生 workspace:// 深链，严禁写本机绝对路径
   evidence_handle: <ctx://<scope>/<key>> # Context Hub 检索键，宿主不可点击；群内以纯文本或行内代码输出，严禁 Markdown/HTML 链接
