@@ -63,3 +63,15 @@
 2. **Builder Worker 写域**：Builder 启动的施工 worker 仅在其**独占隔离 worktree** 与白名单路径内写入，本地 commit 冻结 SHA，默认禁止 `git push`、合入 `main`、PR 操作与外部发布。
 3. **审验/调研/审计 Worker 写禁令**：Reviewer、Verifier、Adversarial Verifier、Researcher、Repo Steward 启动的 worker 禁止修改产品源码。该约束通过**隔离 checkout + 执行前后核验 `git status` / `git diff` 为空**落实；**严禁宣称 Orca 具备平台级“只读 worker 模式”**。
 4. **派工可追溯**：所有 worker 必须携带 `--item <Lead Item>` 并嵌入 [worker-spec-header.md](worker-spec-header.md)，向 Slice Packet 回传 `dispatch_id` / `run_id`。
+
+---
+
+## 7. 本地资源、安全并发与代码复用（所有者 2026-12-21）
+
+1. **资源安全范围内允许并行**：不强制串行。派工前 Lead/执行者按本机当前可用内存、CPU、负载及任务资源画像设定安全并发度并预留安全余量，不得占满内存/CPU/IO 余量；无法评估时先降并发或串行执行。
+2. **运行态写入/发布等共享状态变更**：保持既有互斥/单 writer 串行边界（正确性要求），不扩大为全机串行限制。
+3. **禁止本地循环监控与轮询**：严禁 `sleep` 轮询、`while true`、`watch`、后台定时器或自建周期调度做状态检测/进度监控；改用事件唤醒（worker 完成/`question`/`handoff`/hook/宿主事件）或 Orca 原生等待/自动化事件。一次性、有界且随任务结束的检查除外。
+4. **内存压力/OOM 处置**：出现内存压力、卡顿、负载过高或崩溃/重启时立即降低并发并回收残留 worker、进程、锁、临时文件与未提交改动，记录残留清单并上报 Lead。
+5. **远程开发服务器优先**：需要额外并发或重任务时，优先使用所有者提供的远程开发服务器；仓库/公开文档只写占位符 `<owner-remote-dev-root>` 与通用说明，不写真实主机路径、地址或凭据（凭据不入库、不入群聊、不入公开文档）。
+6. **代码复用**：优先单一 canonical 仓库与共享 worktree，避免多仓/多版本并存；临时 worktree 与旧版本用后按登记清理。
+7. **可检查口径**：派工前/计划冻结/收尾核对：①并发不超过按可用内存/CPU/负载计算的安全并发度并留余量；②无本地 `sleep` 轮询/循环监控/周期自动监控；③内存压力/卡顿/OOM 已降并发并回收残留且记录；④额外并发/重任务已优先使用远程开发服务器；⑤仅单一 canonical 仓库/共享 worktree，临时 worktree/旧版本已清理。
