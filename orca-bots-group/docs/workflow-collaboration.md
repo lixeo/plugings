@@ -14,7 +14,7 @@
 
 所有角色只在这一条 Slice Packet 上追加对应类型的结构化区块（7 种内部交付/裁决区块：`plan_freeze`、`builder_delivery`、`review_verdict`、`verify_verdict`、`adversarial_verdict`、`steward_gate`、`slice_retro_feedback`，外加面向用户群屏同步的 `public_summary`），不另起并行文档或新群线程。
 
-> **本地资源、安全并发与代码复用（所有者 2026-12-21，硬约束）**：不强制串行；派工前按本机可用内存/CPU/负载设定安全并发度并预留安全余量，允许资源安全范围内并行；运行态写入/发布/合入等共享状态变更保持既有互斥串行边界；禁止本地 `sleep` 轮询/循环监控/周期自动监控，改用事件唤醒或 Orca 等待；内存压力/卡顿/OOM 立即降并发并回收残留。详见 [repo-agents-baseline.md](../protocols/repo-agents-baseline.md) 第 7 节。
+> **本地资源、安全并发与代码复用（所有者 2026-12-21，硬约束）**：不强制串行；派工前按本机可用内存/CPU/负载设定安全并发度并预留安全余量，允许资源安全范围内并行；运行态写入/发布/合入等共享状态变更保持既有互斥串行边界；禁止本地 `sleep` 轮询/循环监控/周期自动监控，改用事件唤醒或 Orca 等待；内存压力/卡顿/OOM 立即降并发并回收残留；代码复用优先单一 canonical 仓库与共享 worktree，临时 worktree/旧版本用后按登记清理。详见 [repo-agents-baseline.md](../protocols/repo-agents-baseline.md) 第 7 节。
 
 ---
 
@@ -41,7 +41,8 @@
    - 接口契约与数据格式已先行冻结；
    - Builder-1 与 Builder-2 的写域**零重叠**（显式白名单）；
    - 指定唯一一名 Builder 作为**集成 owner**，负责汇总集成并交统一冻结 SHA；
-   - 满足本地资源安全并发预算（按当前可用内存/CPU/负载设定并发度并预留余量；不得并行叠加全量测试/构建/快照；需要额外并发或重任务时优先使用所有者提供的远程开发服务器，公开文档仅用占位符 `<owner-remote-dev-root>`，凭据不入库/群聊/公开文档）。
+   - 满足本地资源安全并发预算（按当前可用内存/CPU/负载设定并发度并预留余量；不得并行叠加全量测试/构建/快照；需要额外并发或重任务时优先使用所有者提供的远程开发服务器，公开文档仅用占位符 `<owner-remote-dev-root>`，凭据不入库/群聊/公开文档）；
+   - 优先单一 canonical 仓库与共享 worktree，避免多仓/多版本并存；临时 worktree/旧版本用后按登记清理（详见 [repo-agents-baseline.md](../protocols/repo-agents-baseline.md) 第 7 节）。
 4. **连续 2 轮无净进展接管协议**：当原 Builder 连续 2 轮返工或排查无净进展（同一根因反复出现或测试无实质收敛），按以下四步接管：
    1. Lead 凭登记的 `dispatch_id` / `run_id` 先执行 `worker-stop` 停止原 writer；
    2. 在 Slice Packet 记录**接管审计说明**（停写时间、原 SHA、阻塞根因、移交范围）；
