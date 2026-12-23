@@ -86,6 +86,7 @@ orca-bots-group/
 ├── docs/
 │   ├── capability-permission-matrix.md        # 8 角色 x 7 维能力权限矩阵、RACI 与 R1-R5 硬规则
 │   ├── interaction-communication-guide.md     # 群内四要素、首屏禁发、3 条可达路径与 Orca 1.4.311 边界
+│   ├── n9-adaptation.md                       # N9 v0.4.0 机制映射、Skill 安装与适配边界
 │   ├── workflow-collaboration.md              # Slice Packet、5 阶段协作流、9 类防死锁与 Lead 离线规则
 │   └── orca-deployment-guide.md               # Orca 四层落点、群配置、受管副本哈希校验与部署清单
 ├── protocols/
@@ -108,6 +109,8 @@ orca-bots-group/
     ├── check-group-config.mjs                 # 零依赖 Node 24 结构、行数、链接、脱敏与旧口径回流门禁
     └── check-group-config.test.mjs            # Node 24 原生单元测试（覆盖正反夹具与整仓集成用例）
 ```
+
+N9 harness 适配映射与 Skill 安装说明见 [docs/n9-adaptation.md](docs/n9-adaptation.md)。
 
 ---
 
