@@ -86,7 +86,7 @@ orca-bots-group/
 ├── docs/
 │   ├── capability-permission-matrix.md        # 8 角色 x 7 维能力权限矩阵、RACI 与 R1-R5 硬规则
 │   ├── interaction-communication-guide.md     # 群内四要素、首屏禁发、3 条可达路径与 Orca 1.4.311 边界
-│   ├── n9-adaptation.md                       # N9 v0.4.0 机制映射、Skill 安装与适配边界
+│   ├── n9-adaptation.md                       # N9 v0.4.1 机制映射、Skill 安装与适配边界
 │   ├── workflow-collaboration.md              # Slice Packet、5 阶段协作流、9 类防死锁与 Lead 离线规则
 │   └── orca-deployment-guide.md               # Orca 四层落点、群配置、受管副本哈希校验与部署清单
 ├── protocols/

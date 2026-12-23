@@ -1,6 +1,6 @@
 # Orca Bots Group × N9 适配说明（N9-1）
 
-> **基线**：外部 N9 v0.4.0（commit `2699c534c3f6bfb2c00e205db89f072f4b01ce2a`）；本仓 `orca-bots-group` 基线 `d0781e8`。本文基于只读文本核对（未运行 N9 代码、未安装依赖），标注为“待实测（L2）”的条目须在目标 N9 环境验证。
+> **基线**：外部 N9 v0.4.1（commit `d23dd148870de73ccdefdd361cabd109f1566cec`，父提交 v0.4.0 `2699c534c3f6bfb2c00e205db89f072f4b01ce2a`）；本仓 `orca-bots-group` 基线 `029c9f74`；复核日期 2026-12-23。本文基于只读文本核对（未运行 N9 代码、未安装依赖），标注为“待实测（L2）”的条目须在目标 N9 环境验证。
 
 ## 1. 定位与复用边界
 
@@ -13,7 +13,7 @@
   - 群内表达与部署：[interaction-communication-guide.md](interaction-communication-guide.md)、[orca-deployment-guide.md](orca-deployment-guide.md)。
 - 适配层是“文档映射 + Skill 安装说明 + 可选路径规则 / `n9.json` action”；N9 动态 workflow（N9-2）与 Rooms（N9-3）不在本切片范围。
 
-## 2. N9 v0.4.0 机制映射（只读核实）
+## 2. N9 v0.4.1 机制映射（与 v0.4.0 一致；仅 Berserk 网关变化）
 
 | 机制 | 实际行为（源码/文档依据） | 与 orca-bots-group 的关系 |
 | --- | --- | --- |
@@ -49,7 +49,7 @@ N9 通过各 provider agent 的 skills 目录发现 `SKILL.md`，不会自动扫
 
 ## 5. 未证实项与纠正口径（禁止照搬旧前提）
 
-| 旧前提/说法 | v0.4.0 核实结论 | 文档与实现口径 |
+| 旧前提/说法 | v0.4.0/v0.4.1 核实结论（v0.4.1 无相关变更） | 文档与实现口径 |
 | --- | --- | --- |
 | `potato-mode` 内置模式 | 全仓文本检索无实现/文档（仅 `potato` 表情别名） | **无 N9 内置依据**；不得写成 N9 强制机制；如需该行为须另写 workflow 并单独立项。 |
 | `/swarm` 是 slash 命令 | 内置 process 命令仅 8 个，无 `/swarm`；`swarm` 是内置 workflow | 一律写“swarm workflow”，不写 slash 命令。 |
@@ -71,3 +71,14 @@ N9 通过各 provider agent 的 skills 目录发现 `SKILL.md`，不会自动扫
 - **N9-2（可选）**：最小动态 workflow 原型（如 `.claude/workflows/orca-slice.js`），需 Labs 启用与模型通过 C11；不接 Context Hub/SSOT，先隔离验证。
 - **N9-3（可选/延后）**：N9 Rooms bots 与 `n9.json` 动作；Rooms 为 Labs，persona/SOUL 语义与 Orca 群聊不同，未获所有者明确授权不写任何 Bot 目录。
 - 若本文与 [repo-agents-baseline.md](../protocols/repo-agents-baseline.md) §7/§8 或 [workflow-collaboration.md](workflow-collaboration.md) 冲突，以规则正文为准并按 Phase 5 单行反馈登记。
+
+---
+
+## 8. 上游版本跟踪
+
+| 上游版本 | 版本引用 | 发布日期 | 复核日期 | 对本适配层的影响 |
+| --- | --- | --- | --- | --- |
+| v0.4.0 | tag `v0.4.0` / commit `2699c534c3f6bfb2c00e205db89f072f4b01ce2a` | 2026-12-22T20:01:24Z（提交时间） | 2026-12-22 | 初版基线；全量机制映射 |
+| v0.4.1 | tag `v0.4.1` / commit `d23dd148870de73ccdefdd361cabd109f1566cec`（annotated tag `47f96375…`） | 2026-12-23T10:34:14Z | 2026-12-23 | 仅 Berserk 默认网关/包版本/发布说明更新；无 workflow/compaction/skills/rules/n9.json/perf 变更；§2–§7 结论保持 |
+
+**复核约定**：每次上游 release 以 GitHub release notes + compare API **只读**比对（不运行 N9 代码、不安装依赖），确认变更文件面后在本表追加 tag/commit/发布日期/复核日期/影响，并据此判断是否需修改 §2–§7；若涉及 Berserk，使用新默认网关并注明旧已登录账号需重新登录，不把旧地址写为默认。
